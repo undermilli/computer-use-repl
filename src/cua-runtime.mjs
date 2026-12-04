@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { types as utilTypes } from "node:util";
 import {
+  IS_WINDOWS,
   BIN_DIR,
   STATE_DIR,
   ensureStateDir,
@@ -14,18 +15,27 @@ import {
 import { DOC_STATE, DOC_APP, DOC_BROWSER, DOC_FULL } from "./docs-templates.mjs";
 import { BrowserHandle, listAllBrowserTabs, normalizeBrowserName } from "./browser-bridge.mjs";
 
-export const HELPER_BIN = path.join(BIN_DIR, "MacCuaHelper");
+export const HELPER_NAME = IS_WINDOWS ? "WinCuaHelper" : "MacCuaHelper";
+export const HELPER_BIN = path.join(BIN_DIR, IS_WINDOWS ? "WinCuaHelper.exe" : "MacCuaHelper");
 export const PERMISSIONS_PATH = path.join(STATE_DIR, "permissions.json");
 export const HISTORY_PATH = path.join(STATE_DIR, "history.jsonl");
 export const SCREENSHOTS_DIR = path.join(STATE_DIR, "screenshots");
 
+const PRIMARY_MODIFIER = IS_WINDOWS ? "ctrl" : "cmd";
+
 const DEFAULT_DENIED_APPS = [
   "1Password",
+  "1Password.exe",
   "com.1password.1password",
   "Keychain Access",
   "com.apple.keychainaccess",
   "Bitwarden",
-  "com.bitwarden.desktop"
+  "Bitwarden.exe",
+  "com.bitwarden.desktop",
+  "KeePass",
+  "KeePass.exe",
+  "KeePassXC",
+  "KeePassXC.exe"
 ];
 
 function loadPermissionsFile() {
@@ -77,7 +87,8 @@ export function callHelper(subcmd, payload = {}, timeoutMs = 20000) {
   assertNotCanceled();
   return new Promise((resolve, reject) => {
     const child = spawn(HELPER_BIN, [subcmd], {
-      stdio: ["pipe", "pipe", "pipe"]
+      stdio: ["pipe", "pipe", "pipe"],
+      windowsHide: true
     });
     let stdout = "";
     let stderr = "";
@@ -87,7 +98,7 @@ export function callHelper(subcmd, payload = {}, timeoutMs = 20000) {
       if (finished) return;
       finished = true;
       try { child.kill("SIGKILL"); } catch {}
-      reject(new Error(`MacCuaHelper ${subcmd} timed out after ${timeoutMs}ms`));
+      reject(new Error(`${HELPER_NAME} ${subcmd} timed out after ${timeoutMs}ms`));
     }, timeoutMs);
 
     child.stdout.on("data", (d) => { stdout += d.toString("utf8"); });
@@ -104,14 +115,14 @@ export function callHelper(subcmd, payload = {}, timeoutMs = 20000) {
       clearTimeout(timer);
       const trimmed = stdout.trim();
       if (!trimmed) {
-        reject(new Error(`MacCuaHelper ${subcmd} exited (code=${code}, signal=${signal}): ${stderr.trim() || "no output"}`));
+        reject(new Error(`${HELPER_NAME} ${subcmd} exited (code=${code}, signal=${signal}): ${stderr.trim() || "no output"}`));
         return;
       }
       try {
         const parsed = JSON.parse(trimmed);
         resolve(parsed);
       } catch {
-        reject(new Error(`MacCuaHelper ${subcmd} returned non-JSON: ${trimmed.slice(0, 300)} ${stderr.slice(0, 300)}`));
+        reject(new Error(`${HELPER_NAME} ${subcmd} returned non-JSON: ${trimmed.slice(0, 300)} ${stderr.slice(0, 300)}`));
       }
     });
 
@@ -150,6 +161,7 @@ function formatSnapshotSummary(snap, maxLines = 120) {
 }
 
 const ACTIONABLE_ANNOTATION_ROLES = new Set([
+  // macOS Accessibility roles
   "AXButton",
   "AXCheckBox",
   "AXSwitch",
@@ -168,10 +180,96 @@ const ACTIONABLE_ANNOTATION_ROLES = new Set([
   "AXDisclosureTriangle",
   "AXSegmentedControl",
   "AXIncrementor",
-  "AXColorWell"
+  "AXColorWell",
+  // Windows UI Automation roles
+  "Button",
+  "CheckBox",
+  "RadioButton",
+  "ComboBox",
+  "Edit",
+  "Document",
+  "Hyperlink",
+  "TabItem",
+  "Slider",
+  "MenuItem",
+  "SplitButton",
+  "Spinner"
 ]);
 
-const ACTIONABLE_AX_ACTIONS = new Set(["AXPress", "AXConfirm", "AXPick", "AXOpen", "AXIncrement", "AXDecrement"]);
+const CONTAINER_OR_TEXT_ROLES = new Set([
+  // macOS
+  "AXStaticText",
+  "AXImage",
+  "AXGroup",
+  "AXRow",
+  "AXCell",
+  "AXOutlineRow",
+  "AXScrollArea",
+  "AXWindow",
+  // Windows UIA
+  "Text",
+  "Image",
+  "Pane",
+  "Group",
+  "Window",
+  "Custom",
+  "ScrollBar",
+  "TitleBar",
+  "StatusBar",
+  "Header",
+  "ToolBar",
+  "MenuBar",
+  "Tab",
+  "List",
+  "Tree",
+  "Table"
+]);
+
+const ACTIONABLE_AX_ACTIONS = new Set([
+  // macOS AX actions
+  "AXPress",
+  "AXConfirm",
+  "AXPick",
+  "AXOpen",
+  "AXIncrement",
+  "AXDecrement",
+  // Windows UIA actions
+  "Invoke",
+  "Toggle",
+  "Select",
+  "SetValue",
+  "ExpandCollapse",
+  "Expand"
+]);
+
+const ROLE_ALIASES = {
+  button: ["button", "axbutton", "splitbutton", "axtoolbarbutton", "axmenubutton"],
+  edit: ["edit", "document", "axtextfield", "axtextarea", "axsearchfield", "axsecuretextfield"],
+  textfield: ["edit", "document", "axtextfield", "axsearchfield", "axsecuretextfield"],
+  textarea: ["document", "edit", "axtextarea"],
+  document: ["document", "edit", "axtextarea"],
+  checkbox: ["checkbox", "axcheckbox", "axswitch"],
+  radiobutton: ["radiobutton", "axradiobutton"],
+  combobox: ["combobox", "axcombobox", "axpopupbutton"],
+  link: ["hyperlink", "axlink"],
+  hyperlink: ["hyperlink", "axlink"],
+  tab: ["tabitem", "tab", "axtab"],
+  tabitem: ["tabitem", "axtab"],
+  menuitem: ["menuitem", "axmenuitem"],
+  text: ["text", "axstatictext"],
+  statictext: ["text", "axstatictext"]
+};
+
+function matchesRole(elementRole, queryRole) {
+  const role = String(elementRole || "").toLowerCase();
+  const want = String(queryRole || "").toLowerCase();
+  if (role === want || role === `ax${want}` || role.replace(/^ax/, "") === want.replace(/^ax/, "")) {
+    return true;
+  }
+  const normalizedWant = want.replace(/^ax/, "");
+  const aliases = ROLE_ALIASES[normalizedWant];
+  return Boolean(aliases && aliases.includes(role));
+}
 
 function isStrictBackground(opts = {}) {
   return opts.postToPid === true || opts.background === "strict";
@@ -192,8 +290,7 @@ function selectAnnotations(elements, mode, windowBounds = null) {
 
     if (mode !== "all") {
       // Actionable mode: skip pure text/containers/huge scroll areas so screenshot stays clean
-      if (el.role === "AXStaticText" || el.role === "AXImage" || el.role === "AXGroup" || el.role === "AXRow" || el.role === "AXCell" || el.role === "AXOutlineRow" || el.role === "AXScrollArea" || el.role === "AXWindow") {
-        // Keep only if it has an explicit direct press/pick action AND is button-sized
+      if (CONTAINER_OR_TEXT_ROLES.has(el.role)) {
         const hasDirectAction = (el.actions || []).some((a) => ACTIONABLE_AX_ACTIONS.has(a));
         if (!hasDirectAction || el.frame.width > 320 || el.frame.height > 64) continue;
       } else if (!ACTIONABLE_ANNOTATION_ROLES.has(el.role)) {
@@ -281,6 +378,16 @@ export class ElementHandle {
     return this._app.type(text, { ...opts, ref: this });
   }
 
+  async toggle() {
+    this._app._runtime._checkCancel();
+    return callHelper("ax-action", { pid: this._app.pid, path: this.path, action: "toggle" });
+  }
+
+  async select() {
+    this._app._runtime._checkCancel();
+    return callHelper("ax-action", { pid: this._app.pid, path: this.path, action: "select" });
+  }
+
   async focus() {
     this._app._runtime._checkCancel();
     return callHelper("ax-action", { pid: this._app.pid, path: this.path, action: "focus" });
@@ -337,7 +444,7 @@ export class AppHandle {
       windowId: opts.windowId
     });
     if (!snap.ok) {
-      throw new Error(snap.error || "Failed to capture AX snapshot");
+      throw new Error(snap.error || "Failed to capture accessibility snapshot");
     }
     this._lastSnapshot = snap;
     this._byRef.clear();
@@ -371,11 +478,7 @@ export class AppHandle {
         return matchText(el, query);
       }
       if (query && typeof query === "object") {
-        if (query.role) {
-          const want = String(query.role).toLowerCase();
-          const role = String(el.role || "").toLowerCase();
-          if (role !== want && role !== `ax${want}`) return false;
-        }
+        if (query.role && !matchesRole(el.role, query.role)) return false;
         if (query.title && !matchText({ title: el.title }, query.title)) return false;
         if (query.description && !matchText({ description: el.description }, query.description)) return false;
         if (query.identifier && !String(el.identifier || "").toLowerCase().includes(String(query.identifier).toLowerCase())) return false;
@@ -440,8 +543,9 @@ export class AppHandle {
         if (axRes.frame) {
           await pulseClick(axRes.frame.x + axRes.frame.width / 2, axRes.frame.y + axRes.frame.height / 2, `Clicking ${this.name}`);
         }
-        appendHistory({ app: this.name, action: "click", ref: el.ref, method: "ax-background", ms: Date.now() - t0, ok: true });
-        return { ok: true, method: "ax-background", ref: el.ref, frame: axRes.frame };
+        const method = IS_WINDOWS ? "uia-background" : "ax-background";
+        appendHistory({ app: this.name, action: "click", ref: el.ref, method, ms: Date.now() - t0, ok: true });
+        return { ok: true, method, ref: el.ref, frame: axRes.frame };
       }
       // Fall through to coordinate click (postToPid in strict mode, or HID fallback)
     }
@@ -462,7 +566,9 @@ export class AppHandle {
       delivery: strictBg ? "pid" : "hid",
       pid: this.pid
     });
-    const method = strictBg ? "cgevent-postToPid" : "cgevent";
+    const method = IS_WINDOWS
+      ? (strictBg ? "postmessage-pid" : "sendinput")
+      : (strictBg ? "cgevent-postToPid" : "cgevent");
     appendHistory({ app: this.name, action: "click", x: pt.x, y: pt.y, button, count, method, ms: Date.now() - t0, ok: res.ok });
     if (!res.ok) throw new Error(res.error || "Click failed");
     return { ...res, method };
@@ -554,11 +660,12 @@ export class AppHandle {
 
     if (opts.ref) {
       const el = this._resolveTargetElement(opts.ref);
-      if (el && preferBackground && !opts.submit) {
+      if (el && preferBackground && !opts.submit && !opts.paste) {
         const axRes = await callHelper("ax-action", { pid: this.pid, path: el.path, action: "setValue", value: str });
         if (axRes.ok) {
-          appendHistory({ app: this.name, action: "type", ref: el.ref, length: str.length, method: "ax-background", ms: Date.now() - t0, ok: true });
-          return { ok: true, method: "ax-background", ref: el.ref, length: str.length };
+          const method = IS_WINDOWS ? "uia-background" : "ax-background";
+          appendHistory({ app: this.name, action: "type", ref: el.ref, length: str.length, method, ms: Date.now() - t0, ok: true });
+          return { ok: true, method, ref: el.ref, length: str.length };
         }
       }
       if (strictBg) {
@@ -576,7 +683,7 @@ export class AppHandle {
 
     const delivery = strictBg ? "pid" : "hid";
     if (opts.clear) {
-      await callHelper("input", { op: "key", key: "a", modifiers: ["cmd"], delivery, pid: this.pid });
+      await callHelper("input", { op: "key", key: "a", modifiers: [PRIMARY_MODIFIER], delivery, pid: this.pid });
       await this._runtime.sleep(30);
       await callHelper("input", { op: "key", key: "backspace", delivery, pid: this.pid });
       await this._runtime.sleep(30);
@@ -587,12 +694,12 @@ export class AppHandle {
       try {
         await this._runtime.clipboard.write(str);
         await this._runtime.sleep(60);
-        const pasteRes = await callHelper("input", { op: "key", key: "v", modifiers: ["cmd"], delivery, pid: this.pid });
+        const pasteRes = await callHelper("input", { op: "key", key: "v", modifiers: [PRIMARY_MODIFIER], delivery, pid: this.pid });
         await this._runtime.sleep(120);
         if (opts.submit) {
           await callHelper("input", { op: "key", key: "enter", delivery, pid: this.pid });
         }
-        const method = strictBg ? "paste-postToPid" : "paste";
+        const method = strictBg ? (IS_WINDOWS ? "paste-pid" : "paste-postToPid") : "paste";
         appendHistory({ app: this.name, action: "type", length: str.length, submit: Boolean(opts.submit), method, ms: Date.now() - t0, ok: pasteRes.ok });
         if (!pasteRes.ok) throw new Error(pasteRes.error || "Paste failed");
         return { ...pasteRes, method, length: str.length };
@@ -606,7 +713,9 @@ export class AppHandle {
       await this._runtime.sleep(40);
       await callHelper("input", { op: "key", key: "enter", delivery, pid: this.pid });
     }
-    const method = strictBg ? "cgevent-postToPid" : "cgevent";
+    const method = IS_WINDOWS
+      ? (strictBg ? "postmessage-pid" : "sendinput")
+      : (strictBg ? "cgevent-postToPid" : "cgevent");
     appendHistory({ app: this.name, action: "type", length: str.length, submit: Boolean(opts.submit), method, ms: Date.now() - t0, ok: res.ok });
     if (!res.ok) throw new Error(res.error || "Type failed");
     return { ...res, method };
@@ -835,6 +944,11 @@ export class CuaRuntime {
     await this._sink.emitImage(img);
   }
 
+  async _listAppsRaw() {
+    const st = await callHelper("state", { includeAccessory: true });
+    return st.ok ? (st.apps || []) : [];
+  }
+
   _assertAppAllowed(name = "", bundleId = "") {
     const perms = loadPermissionsFile();
     const denied = (perms.deniedApps || []).map((s) => s.toLowerCase());
@@ -858,7 +972,7 @@ export class CuaRuntime {
 
     let browserTabs = [];
     if (opts.includeBrowsers !== false) {
-      browserTabs = await listAllBrowserTabs();
+      browserTabs = await listAllBrowserTabs({ apps: st.apps || [] });
     }
 
     const lines = [];
@@ -910,12 +1024,14 @@ export class CuaRuntime {
       found = apps.find((a) => a.pid === target);
     } else if (typeof target === "string") {
       const needle = target.trim().toLowerCase();
+      const needleBase = needle.replace(/\.exe$/i, "");
       found =
-        apps.find((a) => a.name.toLowerCase() === needle) ||
-        apps.find((a) => (a.bundleId || "").toLowerCase() === needle) ||
+        apps.find((a) => a.name.toLowerCase() === needle || a.name.toLowerCase() === needleBase) ||
+        apps.find((a) => (a.bundleId || "").toLowerCase() === needle || (a.bundleId || "").toLowerCase() === `${needleBase}.exe`) ||
         apps.find((a) => (a.path || "").toLowerCase() === needle) ||
-        apps.find((a) => a.name.toLowerCase().includes(needle)) ||
-        apps.find((a) => (a.bundleId || "").toLowerCase().includes(needle));
+        apps.find((a) => a.name.toLowerCase().includes(needleBase)) ||
+        apps.find((a) => (a.bundleId || "").toLowerCase().includes(needleBase)) ||
+        apps.find((a) => (a.windows || []).some((w) => (w.title || "").toLowerCase().includes(needle)));
     }
 
     if (!found && opts.launch !== false && typeof target === "string") {

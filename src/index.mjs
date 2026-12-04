@@ -13,8 +13,12 @@ import {
   clearCancelFlag
 } from "./guardian-client.mjs";
 
-const OUTPUT_CHAR_LIMIT = Number(process.env.MAC_CUA_OUTPUT_CHAR_LIMIT || 65000);
-const DEFAULT_EXEC_TIMEOUT_MS = Number(process.env.MAC_CUA_EXEC_TIMEOUT_MS || 120000);
+const OUTPUT_CHAR_LIMIT = Number(
+  process.env.CUA_REPL_OUTPUT_CHAR_LIMIT || process.env.MAC_CUA_OUTPUT_CHAR_LIMIT || 65000
+);
+const DEFAULT_EXEC_TIMEOUT_MS = Number(
+  process.env.CUA_REPL_EXEC_TIMEOUT_MS || process.env.MAC_CUA_EXEC_TIMEOUT_MS || 120000
+);
 
 // MARK: - AST-based Persistent Async REPL Transformer
 
@@ -271,14 +275,14 @@ const session = new PersistentReplSession();
 
 // MARK: - MCP Server Setup
 
-const JS_TOOL_DESCRIPTION = `Control native macOS apps (and optionally browser tabs) via a persistent JavaScript REPL using the initialized \`cua\` API. Prefer purpose-built skills, APIs, or CLIs when available; for pure web browsing prefer your host's built-in browser tool.
+const JS_TOOL_DESCRIPTION = `Control native desktop apps on macOS and Windows (and optionally browser tabs) via a persistent JavaScript REPL using the initialized \`cua\` API. Prefer purpose-built skills, APIs, or CLIs when available; for pure web browsing prefer your host's built-in browser tool.
 
 On the first invocation of \`js\`, or after \`js_reset\`, execute exactly one entry point call below (optionally assigning it to a variable) before doing anything else. The result returns documentation and initial UI state:
 
 - Inventory all running apps, windows, displays, and browser tabs:
   \`await cua.getState();\`
-- Attach to (or launch) a native macOS app by name, bundle ID, path, or PID:
-  \`let app = await cua.getApp("Notes");\`
+- Attach to (or launch) a native desktop app by name, executable/bundle ID, path, or PID:
+  \`let app = await cua.getApp("${process.platform === "win32" ? "Notepad" : "Notes"}");\`
 - Attach to or open a browser tab when coordinating desktop + browser together:
   \`let tab = await cua.getTab({ url });\`
   \`let tab = await cua.createBrowserTab("chrome", url);\`
@@ -289,7 +293,7 @@ If context was compacted mid-task, call \`await cua.rewriteDocumentation()\`.
 For required manual user steps (login, 2FA, CAPTCHA, payment), call \`await cua.requestTakeover(reason)\` and wait for the user.`;
 
 const server = new Server(
-  { name: "computer-use-repl", version: "1.0.0" },
+  { name: "computer-use-repl", version: "1.1.0" },
   { capabilities: { tools: {} } }
 );
 

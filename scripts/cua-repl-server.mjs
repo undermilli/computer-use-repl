@@ -3259,8 +3259,8 @@ var require_utils = __commonJS({
       }
       return ind;
     }
-    function removeDotSegments(path3) {
-      let input = path3;
+    function removeDotSegments(path4) {
+      let input = path4;
       const output = [];
       let nextSlash = -1;
       let len = 0;
@@ -3334,11 +3334,11 @@ var require_utils = __commonJS({
       }
       return output.join("");
     }
-    function removeDotSegmentsRelative(path3) {
-      if (path3 === "" || path3[0] === "/") {
-        return removeDotSegments(path3);
+    function removeDotSegmentsRelative(path4) {
+      if (path4 === "" || path4[0] === "/") {
+        return removeDotSegments(path4);
       }
-      const segments = path3.split("/");
+      const segments = path4.split("/");
       const last = segments.length - 1;
       const output = [];
       let trailingDirectory = false;
@@ -3701,8 +3701,8 @@ var require_schemes = __commonJS({
       }
       if (wsComponent.resourceName) {
         const queryIndex = wsComponent.resourceName.indexOf("?");
-        const path3 = queryIndex === -1 ? wsComponent.resourceName : wsComponent.resourceName.slice(0, queryIndex);
-        wsComponent.path = path3 && path3 !== "/" ? path3 : void 0;
+        const path4 = queryIndex === -1 ? wsComponent.resourceName : wsComponent.resourceName.slice(0, queryIndex);
+        wsComponent.path = path4 && path4 !== "/" ? path4 : void 0;
         wsComponent.query = queryIndex === -1 ? void 0 : wsComponent.resourceName.slice(queryIndex + 1);
         wsComponent.resourceName = void 0;
       }
@@ -7239,12 +7239,12 @@ var require_dist = __commonJS({
         throw new Error(`Unknown format "${name}"`);
       return f;
     };
-    function addFormats(ajv, list, fs4, exportName) {
+    function addFormats(ajv, list, fs5, exportName) {
       var _a3;
       var _b;
       (_a3 = (_b = ajv.opts.code).formats) !== null && _a3 !== void 0 ? _a3 : _b.formats = (0, codegen_1._)`require("ajv-formats/dist/formats").${exportName}`;
       for (const f of list)
-        ajv.addFormat(f, fs4[f]);
+        ajv.addFormat(f, fs5[f]);
     }
     module.exports = exports = formatsPlugin;
     Object.defineProperty(exports, "__esModule", { value: true });
@@ -7254,7 +7254,7 @@ var require_dist = __commonJS({
 
 // index.mjs
 import vm from "node:vm";
-import fs3 from "node:fs";
+import fs4 from "node:fs";
 import util from "node:util";
 
 // node_modules/acorn/dist/acorn.mjs
@@ -13221,10 +13221,10 @@ function mergeDefs(...defs) {
 function cloneDef(schema) {
   return mergeDefs(schema._zod.def);
 }
-function getElementAtPath(obj, path3) {
-  if (!path3)
+function getElementAtPath(obj, path4) {
+  if (!path4)
     return obj;
-  return path3.reduce((acc, key) => acc?.[key], obj);
+  return path4.reduce((acc, key) => acc?.[key], obj);
 }
 function promiseAllObject(promisesObj) {
   const keys = Object.keys(promisesObj);
@@ -13564,11 +13564,11 @@ function explicitlyAborted(x, startIndex = 0) {
   }
   return false;
 }
-function prefixIssues(path3, issues) {
+function prefixIssues(path4, issues) {
   return issues.map((iss) => {
     var _a3;
     (_a3 = iss).path ?? (_a3.path = []);
-    iss.path.unshift(path3);
+    iss.path.unshift(path4);
     return iss;
   });
 }
@@ -14026,16 +14026,16 @@ function flattenError(error2, mapper = (issue2) => issue2.message) {
 }
 function formatError(error2, mapper = (issue2) => issue2.message) {
   const fieldErrors = { _errors: [] };
-  const processError = (error3, path3 = []) => {
+  const processError = (error3, path4 = []) => {
     for (const issue2 of error3.issues) {
       if (issue2.code === "invalid_union" && issue2.errors.length) {
-        issue2.errors.map((issues) => processError({ issues }, [...path3, ...issue2.path]));
+        issue2.errors.map((issues) => processError({ issues }, [...path4, ...issue2.path]));
       } else if (issue2.code === "invalid_key") {
-        processError({ issues: issue2.issues }, [...path3, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path4, ...issue2.path]);
       } else if (issue2.code === "invalid_element") {
-        processError({ issues: issue2.issues }, [...path3, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path4, ...issue2.path]);
       } else {
-        const fullpath = [...path3, ...issue2.path];
+        const fullpath = [...path4, ...issue2.path];
         if (fullpath.length === 0) {
           fieldErrors._errors.push(mapper(issue2));
         } else {
@@ -22772,9 +22772,9 @@ var StdioServerTransport = class {
 };
 
 // cua-runtime.mjs
-import { spawn as spawn2 } from "node:child_process";
-import fs2 from "node:fs";
-import path2 from "node:path";
+import { spawn as spawn3 } from "node:child_process";
+import fs3 from "node:fs";
+import path3 from "node:path";
 import { types as utilTypes } from "node:util";
 
 // guardian-client.mjs
@@ -22783,24 +22783,45 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
-var STATE_DIR = process.env.MAC_CUA_STATE_DIR || process.env.PLUGIN_DATA || path.join(os.homedir(), ".computer-use-repl");
-var BIN_DIR = process.env.MAC_CUA_BIN_DIR || path.join(STATE_DIR, "bin");
+var IS_WINDOWS = process.platform === "win32";
+var IS_MACOS = process.platform === "darwin";
+var STATE_DIR = process.env.CUA_REPL_STATE_DIR || process.env.MAC_CUA_STATE_DIR || process.env.PLUGIN_DATA || path.join(os.homedir(), ".computer-use-repl");
+var BIN_DIR = process.env.CUA_REPL_BIN_DIR || process.env.MAC_CUA_BIN_DIR || path.join(STATE_DIR, "bin");
 var GUARDIAN_SOCKET = path.join(STATE_DIR, "guardian.sock");
+var GUARDIAN_ENDPOINT_FILE = path.join(STATE_DIR, "guardian.json");
 var CANCEL_FLAG_PATH = path.join(STATE_DIR, "cancel.flag");
-var GUARDIAN_BIN = path.join(BIN_DIR, "MacCuaGuardian.app", "Contents", "MacOS", "MacCuaGuardian");
+var GUARDIAN_BIN = IS_WINDOWS ? path.join(BIN_DIR, "WinCuaGuardian.exe") : path.join(BIN_DIR, "MacCuaGuardian.app", "Contents", "MacOS", "MacCuaGuardian");
 function ensureStateDir() {
   fs.mkdirSync(STATE_DIR, { recursive: true, mode: 448 });
 }
 function isOverlayDisabled() {
-  return process.env.MAC_CUA_NO_OVERLAY === "1" || process.env.MAC_CUA_NO_OVERLAY === "true";
+  return process.env.CUA_REPL_NO_OVERLAY === "1" || process.env.CUA_REPL_NO_OVERLAY === "true" || process.env.MAC_CUA_NO_OVERLAY === "1" || process.env.MAC_CUA_NO_OVERLAY === "true";
+}
+function resolveGuardianConnection() {
+  if (IS_WINDOWS) {
+    if (!fs.existsSync(GUARDIAN_ENDPOINT_FILE)) return null;
+    try {
+      const meta2 = JSON.parse(fs.readFileSync(GUARDIAN_ENDPOINT_FILE, "utf8"));
+      if (!meta2 || !meta2.port) return null;
+      return {
+        connectOpts: { host: meta2.host || "127.0.0.1", port: Number(meta2.port) },
+        token: meta2.token || ""
+      };
+    } catch {
+      return null;
+    }
+  }
+  if (!fs.existsSync(GUARDIAN_SOCKET)) return null;
+  return { connectOpts: GUARDIAN_SOCKET, token: null };
 }
 function sendGuardianCommand(payload, timeoutMs = 1200) {
   return new Promise((resolve) => {
-    if (!fs.existsSync(GUARDIAN_SOCKET)) {
+    const conn = resolveGuardianConnection();
+    if (!conn) {
       resolve({ ok: false, error: "guardian_not_running" });
       return;
     }
-    const client = net.createConnection(GUARDIAN_SOCKET);
+    const client = net.createConnection(conn.connectOpts);
     let buf = "";
     let settled = false;
     const done = (res) => {
@@ -22815,7 +22836,8 @@ function sendGuardianCommand(payload, timeoutMs = 1200) {
     };
     const timer = setTimeout(() => done({ ok: false, error: "guardian_timeout" }), timeoutMs);
     client.on("connect", () => {
-      client.write(JSON.stringify(payload) + "\n");
+      const wire = conn.token !== null ? { ...payload, token: conn.token } : payload;
+      client.write(JSON.stringify(wire) + "\n");
     });
     client.on("data", (chunk) => {
       buf += chunk.toString("utf8");
@@ -22839,12 +22861,20 @@ async function ensureGuardianRunning() {
   const ping = await sendGuardianCommand({ cmd: "ping" }, 400);
   if (ping.ok) return true;
   if (!fs.existsSync(GUARDIAN_BIN)) return false;
+  if (IS_WINDOWS) {
+    try {
+      if (fs.existsSync(GUARDIAN_ENDPOINT_FILE)) fs.unlinkSync(GUARDIAN_ENDPOINT_FILE);
+    } catch {
+    }
+  }
   try {
     const child = spawn(GUARDIAN_BIN, [], {
       detached: true,
       stdio: "ignore",
+      windowsHide: true,
       env: {
         ...process.env,
+        CUA_REPL_STATE_DIR: STATE_DIR,
         MAC_CUA_STATE_DIR: STATE_DIR
       }
     });
@@ -22852,7 +22882,7 @@ async function ensureGuardianRunning() {
   } catch {
     return false;
   }
-  for (let i = 0; i < 20; i++) {
+  for (let i = 0; i < 25; i++) {
     await new Promise((r) => setTimeout(r, 80));
     const res = await sendGuardianCommand({ cmd: "ping" }, 300);
     if (res.ok) return true;
@@ -22894,21 +22924,32 @@ function assertNotCanceled() {
 }
 
 // docs-templates.mjs
+var IS_WINDOWS2 = process.platform === "win32";
+var OS_LABEL = IS_WINDOWS2 ? "Windows" : "macOS";
+var SAMPLE_APP = IS_WINDOWS2 ? "Notepad" : "Notes";
+var SAVE_HOTKEY = IS_WINDOWS2 ? "ctrl+s" : "cmd+s";
+var PASTE_HOTKEY = IS_WINDOWS2 ? "Ctrl+V" : "Cmd+V";
+var TREE_TECH = IS_WINDOWS2 ? "Windows UI Automation (UIA)" : "Accessibility (AX)";
+var BG_INPUT_TECH = IS_WINDOWS2 ? "Win32 PostMessage/SendMessage" : "CGEventPostToPid";
+var FG_INPUT_TECH = IS_WINDOWS2 ? "Win32 SendInput" : "CGEvent";
+var CAPTURE_TECH = IS_WINDOWS2 ? "PrintWindow (PW_RENDERFULLCONTENT)" : "ScreenCaptureKit";
+var OCR_TECH = IS_WINDOWS2 ? "WinRT Windows.Media.Ocr" : "Apple Vision OCR";
+var BROWSER_CHOICES = IS_WINDOWS2 ? `"chrome" | "edge" | "brave"` : `"chrome" | "safari" | "arc" | "edge"`;
 var DOC_STATE = `
-# Computer Use REPL \u2014 State & Entry Points
+# Computer Use REPL \u2014 State & Entry Points (${OS_LABEL})
 
 You are running inside the persistent \`computer-use-repl\` JavaScript runtime (\`cua\` and \`nodeRepl\` are pre-initialized).
 All variables declared with \`let\` / \`const\` / \`var\` persist across \`js\` calls until \`js_reset\`.
 
 ## Core Entry Points
-- \`await cua.getState({ includeBrowsers = true })\` \u2014 List running macOS apps, windows, displays, mouse position, and open browser tabs.
-- \`let app = await cua.getApp("App Name" | "com.bundle.id" | pid, { launch: true })\` \u2014 Attach to (or launch) a native macOS app. Prints its API docs & initial AX snapshot.
+- \`await cua.getState({ includeBrowsers = true })\` \u2014 List running ${OS_LABEL} apps, windows, displays, mouse position, and open browser tabs.
+- \`let app = await cua.getApp("${SAMPLE_APP}" | "exe/bundle" | pid, { launch: true })\` \u2014 Attach to (or launch) a native ${OS_LABEL} app. Prints its API docs & initial ${TREE_TECH} snapshot.
 - \`let tab = await cua.getTab({ url } | tabId, { browser: "chrome" })\` \u2014 Attach to an existing browser tab.
-- \`let tab = await cua.createBrowserTab("chrome" | "safari" | "arc" | "edge", url)\` \u2014 Open a new browser tab.
+- \`let tab = await cua.createBrowserTab(${BROWSER_CHOICES}, url)\` \u2014 Open a new browser tab.
 - \`let browser = await cua.getBrowser({ name: "chrome" })\` \u2014 Select a browser surface.
 
 ## System & Safety Utilities
-- \`await cua.checkPermissions({ prompt: false })\` \u2014 Check macOS Accessibility & Screen Recording permissions.
+- \`await cua.checkPermissions({ prompt: false })\` \u2014 Check OS accessibility & screen capture permissions.
 - \`await cua.screenshot({ displayIndex: 0, crop, maxDimension: 1600, emit: true })\` \u2014 Capture full display.
 - \`await cua.clipboard.read()\` / \`await cua.clipboard.write(text)\`
 - \`await cua.open(urlOrPath)\`, \`await cua.launchApp(name)\`, \`await cua.quitApp(name)\`
@@ -22925,26 +22966,26 @@ All variables declared with \`let\` / \`const\` / \`var\` persist across \`js\` 
 var DOC_APP = `
 # AppHandle API (\`app\`)
 
-Prefer **background Accessibility (AX) actions** first (passing \`"@e12"\` refs or \`ElementHandle\`) so windows don't steal focus unnecessarily. Coordinate \`CGEvent\` fallback happens automatically when an app doesn't support direct AX actions.
+Prefer **background ${TREE_TECH} actions** first (passing \`"@e12"\` refs or \`ElementHandle\`) so windows don't steal focus unnecessarily. Coordinate \`${FG_INPUT_TECH}\` fallback happens automatically when an app doesn't support direct accessibility actions.
 
 ## Inspection & Querying
-- \`await app.snapshot({ windowIndex, windowTitle, windowId, maxDepth: 12, maxElements: 450, interactiveOnly: false })\` \u2014 Capture fresh AX tree with \`@e1\`, \`@e2\`... refs.
+- \`await app.snapshot({ windowIndex, windowTitle, windowId, maxDepth: 12, maxElements: 450, interactiveOnly: false })\` \u2014 Capture fresh ${TREE_TECH} tree with \`@e1\`, \`@e2\`... refs.
 - \`app.find(query)\` / \`app.findAll(query)\` \u2014 Filter cached snapshot elements by string, RegExp, or object \`{ role, title, text, description, identifier, interactive, enabled }\`. Returns \`ElementHandle\`.
 - \`app.element("@e12")\` \u2014 Get an \`ElementHandle\` by ref.
 - \`await app.windows()\` \u2014 List app windows (id, title, bounds, minimized).
-- \`await app.screenshot({ windowId, crop, maxDimension: 1600, annotate: false | true | "actionable" | "all", emit: true })\` \u2014 Background-capable window capture via ScreenCaptureKit (\`annotate: true\` / \`"actionable"\` draws clean Set-of-Mark boxes only on clickable/input controls; \`"all"\` includes text/containers).
-- \`await app.ocr({ windowId, languages: ["ko-KR", "en-US"] })\` \u2014 Run Apple Vision OCR on the app window and get text + logical bounding boxes (ideal for canvas/custom UIs).
+- \`await app.screenshot({ windowId, crop, maxDimension: 1600, annotate: false | true | "actionable" | "all", emit: true })\` \u2014 Background-capable window capture via ${CAPTURE_TECH} (\`annotate: true\` / \`"actionable"\` draws clean Set-of-Mark boxes only on clickable/input controls; \`"all"\` includes text/containers).
+- \`await app.ocr({ windowId, languages: ["ko-KR", "en-US"] })\` \u2014 Run ${OCR_TECH} on the app window and get text + logical bounding boxes (ideal for canvas/custom UIs).
 - \`await app.waitFor(query, { timeoutMs: 10000, intervalMs: 400 })\` \u2014 Poll snapshots until an element matches.
 
-## Actions (Background AX first, \`postToPid\` strict background, or CGEvent fallback)
+## Actions (Background ${TREE_TECH} first, \`postToPid\` strict background, or ${FG_INPUT_TECH} fallback)
 - \`await app.click(refOrElOrCoords, { button: "left"|"right"|"middle", count: 1, modifiers: [], background: true | "strict" | false, postToPid: false, relative: false })\`
-  - \`background: true\` (default): tries \`AXPress\` first without stealing focus, then falls back to window focus + HID click.
-  - \`background: "strict"\` or \`postToPid: true\`: never steals focus or moves the physical cursor; injects events directly into the target app PID via \`CGEventPostToPid\`.
+  - \`background: true\` (default): tries direct background accessibility action first without stealing focus, then falls back to window focus + HID click.
+  - \`background: "strict"\` or \`postToPid: true\`: never steals focus or moves the physical cursor; injects events directly into the target app PID via \`${BG_INPUT_TECH}\`.
 - \`await app.doubleClick(target, opts)\` / \`await app.rightClick(target, opts)\`
-- \`await app.type(text, { ref, clear: false, submit: false, paste: false, background: true | "strict" | false, postToPid: false, delayMs: 8 })\` \u2014 Full Unicode typing (\`paste: true\` or \`await app.paste(text)\` preserves clipboard and uses Cmd+V for custom-IME editors like Hancom HWP / Office).
+- \`await app.type(text, { ref, clear: false, submit: false, paste: false, background: true | "strict" | false, postToPid: false, delayMs: 8 })\` \u2014 Full Unicode typing (\`paste: true\` or \`await app.paste(text)\` preserves clipboard and uses ${PASTE_HOTKEY} for custom-IME editors like Hancom HWP / Office).
 - \`await app.press(key, { modifiers: [], repeat: 1, activate: true, postToPid: false })\` \u2014 e.g. \`"enter"\`, \`"tab"\`, \`"escape"\`, \`"up"\`, \`"f5"\`.
-- \`await app.hotkey("cmd+s", { postToPid: false })\` \u2014 Shortcut parser (\`cmd\`, \`ctrl\`, \`alt\`/\`opt\`, \`shift\`).
-- \`await app.menu(["File", "Save"])\` or \`await app.menu({ list: true })\` \u2014 Trigger macOS menu bar items in background.
+- \`await app.hotkey("${SAVE_HOTKEY}", { postToPid: false })\` \u2014 Shortcut parser (\`ctrl\`, \`cmd\`/\`win\`, \`alt\`/\`opt\`, \`shift\`).
+- \`await app.menu(["File", "Save"])\` or \`await app.menu({ list: true })\` \u2014 Trigger app menu bar items.
 - \`await app.move(x, y, { relative: false, postToPid: false })\`, \`await app.drag(from, to, { durationMs: 260, postToPid: false })\`, \`await app.scroll(dx, dy, { at, unit: "pixel"|"line", postToPid: false })\`
 
 ## Window Control
@@ -22952,23 +22993,23 @@ Prefer **background Accessibility (AX) actions** first (passing \`"@e12"\` refs 
 
 ## ElementHandle (\`el\`)
 - Properties: \`el.ref\`, \`el.role\`, \`el.title\`, \`el.description\`, \`el.value\`, \`el.frame\`, \`el.actions\`, \`el.center\`
-- Methods: \`await el.click(opts)\`, \`await el.doubleClick()\`, \`await el.rightClick()\`, \`await el.setValue(text)\`, \`await el.type(text, opts)\`, \`await el.focus()\`, \`await el.scrollToVisible()\`, \`await el.inspect()\`
+- Methods: \`await el.click(opts)\`, \`await el.doubleClick()\`, \`await el.rightClick()\`, \`await el.setValue(text)\`, \`await el.type(text, opts)\`, \`await el.toggle()\`, \`await el.select()\`, \`await el.focus()\`, \`await el.scrollToVisible()\`, \`await el.inspect()\`
 `.trim();
 var DOC_BROWSER = `
 # Browser & Tab API (\`browser\`, \`tab\`)
 
-Use the \`cua\` browser surface when coordinating native macOS apps and browser tabs inside a single script.
+Use the \`cua\` browser surface when coordinating native ${OS_LABEL} apps and browser tabs inside a single script.
 
 ## Browser Handle (\`browser\`)
-- \`await browser.listTabs()\` \u2014 List open tabs (id, title, url, windowIndex, tabIndex, backend).
+- \`await browser.listTabs()\` \u2014 List open tabs (id, title, url, backend).
 - \`await browser.createTab(url)\` \u2014 Open a new tab and return \`TabHandle\`.
 - \`await browser.getTab({ url } | tabId)\` \u2014 Attach to a tab.
 
 ## Tab Handle (\`tab\`)
-- Properties: \`tab.id\`, \`tab.browser\`, \`tab.url\`, \`tab.title\`, \`tab.backend\` (\`"cdp"\` or \`"applescript"\`)
+- Properties: \`tab.id\`, \`tab.browser\`, \`tab.url\`, \`tab.title\`, \`tab.backend\` (\`"cdp"\`, \`"applescript"\`, or \`"window"\`)
 - \`await tab.focus()\` \u2014 Activate the tab.
 - \`await tab.navigate(url)\` \u2014 Navigate to a URL.
-- \`await tab.eval(jsExpression)\` \u2014 Evaluate JavaScript in the page (CDP WebSocket or browser Apple Events).
+- \`await tab.eval(jsExpression)\` \u2014 Evaluate JavaScript in the page (CDP WebSocket on macOS/Windows, or Apple Events on macOS).
 - \`await tab.getText()\` \u2014 Extract visible page text.
 - \`await tab.screenshot({ emit: true })\` \u2014 Capture page (CDP screenshot or browser window capture).
 - \`await tab.close()\` \u2014 Close the tab.
@@ -22976,9 +23017,13 @@ Use the \`cua\` browser surface when coordinating native macOS apps and browser 
 var DOC_FULL = [DOC_STATE, "", DOC_APP, "", DOC_BROWSER].join("\n");
 
 // browser-bridge.mjs
-import { execFile } from "node:child_process";
+import { execFile, spawn as spawn2 } from "node:child_process";
+import fs2 from "node:fs";
+import path2 from "node:path";
 import { promisify } from "node:util";
 var execFileAsync = promisify(execFile);
+var IS_WINDOWS3 = process.platform === "win32";
+var IS_MACOS2 = process.platform === "darwin";
 var BROWSER_APP_NAMES = {
   chrome: "Google Chrome",
   "google chrome": "Google Chrome",
@@ -22990,16 +23035,35 @@ var BROWSER_APP_NAMES = {
   "brave browser": "Brave Browser",
   chromium: "Chromium"
 };
+var WINDOWS_BROWSER_PROCESS_MAP = {
+  chrome: ["chrome", "chrome.exe"],
+  edge: ["msedge", "msedge.exe"],
+  brave: ["brave", "brave.exe"],
+  chromium: ["chromium", "chromium.exe"]
+};
 function normalizeBrowserName(name = "chrome") {
   const key = String(name || "chrome").trim().toLowerCase();
   if (key.includes("safari")) return "safari";
-  if (key.includes("edge")) return "edge";
+  if (key.includes("edge") || key.includes("msedge")) return "edge";
   if (key.includes("arc")) return "arc";
   if (key.includes("brave")) return "brave";
+  if (key.includes("chromium")) return "chromium";
   return "chrome";
 }
 function appNameForBrowser(browserKey) {
+  if (IS_WINDOWS3) {
+    if (browserKey === "edge") return "msedge";
+    if (browserKey === "brave") return "brave";
+    if (browserKey === "chromium") return "chromium";
+    return "chrome";
+  }
   return BROWSER_APP_NAMES[browserKey] || "Google Chrome";
+}
+function detectBrowserFromCdpVersion(versionStr = "") {
+  const v = String(versionStr).toLowerCase();
+  if (v.includes("edg/") || v.includes("edge")) return "edge";
+  if (v.includes("brave")) return "brave";
+  return "chrome";
 }
 async function runOsascript(script) {
   const { stdout } = await execFileAsync("osascript", ["-e", script], {
@@ -23011,35 +23075,58 @@ async function runOsascript(script) {
 function escapeAppleScriptString(str) {
   return String(str).replace(/\\/g, "\\\\").replace(/"/g, '\\"');
 }
-async function discoverCdpTargets() {
-  const portsRaw = process.env.MAC_CUA_CDP_PORTS || "9222,9223";
-  const ports = portsRaw.split(",").map((p) => Number(p.trim())).filter((p) => Number.isInteger(p) && p > 0);
-  for (const port of ports) {
+async function probeCdpPort(port) {
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 500);
+    const res = await fetch(`http://127.0.0.1:${port}/json/list`, { signal: controller.signal });
+    clearTimeout(timer);
+    if (!res.ok) return null;
+    const list = await res.json();
+    if (!Array.isArray(list)) return null;
+    let browser = "chrome";
     try {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 500);
-      const res = await fetch(`http://127.0.0.1:${port}/json/list`, { signal: controller.signal });
-      clearTimeout(timer);
-      if (!res.ok) continue;
-      const list = await res.json();
-      if (Array.isArray(list)) {
-        return {
-          port,
-          targets: list.filter((t) => t.type === "page").map((t) => ({
-            id: t.id,
-            browser: "chrome",
-            title: t.title || "",
-            url: t.url || "",
-            wsUrl: t.webSocketDebuggerUrl || "",
-            cdpPort: port,
-            backend: "cdp"
-          }))
-        };
+      const vc = new AbortController();
+      const vt = setTimeout(() => vc.abort(), 300);
+      const vRes = await fetch(`http://127.0.0.1:${port}/json/version`, { signal: vc.signal });
+      clearTimeout(vt);
+      if (vRes.ok) {
+        const vInfo = await vRes.json();
+        browser = detectBrowserFromCdpVersion(vInfo?.Browser || vInfo?.["User-Agent"] || "");
       }
     } catch {
     }
+    return {
+      port,
+      browser,
+      targets: list.filter((t) => t.type === "page").map((t) => ({
+        id: t.id,
+        browser,
+        title: t.title || "",
+        url: t.url || "",
+        wsUrl: t.webSocketDebuggerUrl || "",
+        cdpPort: port,
+        backend: "cdp"
+      }))
+    };
+  } catch {
+    return null;
   }
-  return null;
+}
+async function discoverAllCdpEndpoints() {
+  const portsRaw = process.env.CUA_REPL_CDP_PORTS || process.env.MAC_CUA_CDP_PORTS || "9222,9223";
+  const ports = portsRaw.split(",").map((p) => Number(p.trim())).filter((p) => Number.isInteger(p) && p > 0);
+  const results = await Promise.all(ports.map((p) => probeCdpPort(p)));
+  return results.filter(Boolean);
+}
+async function discoverCdpTargets(preferredBrowser = null) {
+  const endpoints = await discoverAllCdpEndpoints();
+  if (endpoints.length === 0) return null;
+  if (preferredBrowser) {
+    const exact = endpoints.find((e) => e.browser === preferredBrowser);
+    if (exact) return exact;
+  }
+  return endpoints[0];
 }
 async function cdpSend(wsUrl, method, params = {}, timeoutMs = 15e3) {
   if (!wsUrl) throw new Error("CDP webSocketDebuggerUrl is unavailable for this tab.");
@@ -23075,8 +23162,62 @@ async function cdpSend(wsUrl, method, params = {}, timeoutMs = 15e3) {
     ws.addEventListener("error", (ev) => finish(new Error(`CDP WebSocket error: ${ev.message || "connection failed"}`)));
   });
 }
+function findWindowsBrowserExe(browserKey) {
+  const localAppData = process.env.LOCALAPPDATA || "";
+  const progFiles = process.env.ProgramFiles || "C:\\Program Files";
+  const progFiles86 = process.env["ProgramFiles(x86)"] || "C:\\Program Files (x86)";
+  const candidatesByBrowser = {
+    edge: [
+      path2.join(progFiles86, "Microsoft", "Edge", "Application", "msedge.exe"),
+      path2.join(progFiles, "Microsoft", "Edge", "Application", "msedge.exe")
+    ],
+    chrome: [
+      path2.join(progFiles, "Google", "Chrome", "Application", "chrome.exe"),
+      path2.join(progFiles86, "Google", "Chrome", "Application", "chrome.exe"),
+      path2.join(localAppData, "Google", "Chrome", "Application", "chrome.exe")
+    ],
+    brave: [
+      path2.join(progFiles, "BraveSoftware", "Brave-Browser", "Application", "brave.exe"),
+      path2.join(localAppData, "BraveSoftware", "Brave-Browser", "Application", "brave.exe")
+    ]
+  };
+  const list = candidatesByBrowser[browserKey] || candidatesByBrowser.chrome;
+  for (const p of list) {
+    if (p && fs2.existsSync(p)) return p;
+  }
+  return browserKey === "edge" ? "msedge.exe" : browserKey === "brave" ? "brave.exe" : "chrome.exe";
+}
+function browserKeyFromWindowsApp(app) {
+  const n = String(app?.name || "").toLowerCase();
+  const b = String(app?.bundleId || "").toLowerCase();
+  for (const [key, names] of Object.entries(WINDOWS_BROWSER_PROCESS_MAP)) {
+    if (names.includes(n) || names.includes(b)) return key;
+  }
+  return null;
+}
+function listWindowsBrowserFallbackFromApps(apps = [], filterBrowser = null) {
+  const tabs = [];
+  for (const app of apps) {
+    const bKey = browserKeyFromWindowsApp(app);
+    if (!bKey) continue;
+    if (filterBrowser && bKey !== filterBrowser) continue;
+    for (const w of app.windows || []) {
+      tabs.push({
+        id: `win:${bKey}:${w.windowId}`,
+        browser: bKey,
+        pid: app.pid,
+        windowId: w.windowId,
+        title: w.title || "",
+        url: "",
+        backend: "window"
+      });
+    }
+  }
+  return tabs;
+}
 async function listBrowserTabsAppleScript(browserKey) {
-  const appName = appNameForBrowser(browserKey);
+  if (!IS_MACOS2) return [];
+  const appName = BROWSER_APP_NAMES[browserKey] || "Google Chrome";
   const isSafari = browserKey === "safari";
   const script = isSafari ? `
       if application "${appName}" is not running then return ""
@@ -23150,13 +23291,24 @@ async function listBrowserTabsAppleScript(browserKey) {
     return [];
   }
 }
-async function listAllBrowserTabs() {
-  const cdp = await discoverCdpTargets();
+async function listAllBrowserTabs(opts = {}) {
+  const endpoints = await discoverAllCdpEndpoints();
   const tabs = [];
-  if (cdp) tabs.push(...cdp.targets);
-  const browsersToProbe = cdp ? ["safari", "arc", "edge", "brave"] : ["chrome", "safari", "arc", "edge", "brave"];
-  const results = await Promise.all(browsersToProbe.map((b) => listBrowserTabsAppleScript(b)));
-  for (const list of results) tabs.push(...list);
+  const cdpBrowsers = /* @__PURE__ */ new Set();
+  for (const ep of endpoints) {
+    cdpBrowsers.add(ep.browser);
+    tabs.push(...ep.targets);
+  }
+  if (IS_MACOS2) {
+    const browsersToProbe = ["chrome", "safari", "arc", "edge", "brave"].filter((b) => !cdpBrowsers.has(b));
+    const results = await Promise.all(browsersToProbe.map((b) => listBrowserTabsAppleScript(b)));
+    for (const list of results) tabs.push(...list);
+    return tabs;
+  }
+  if (IS_WINDOWS3 && Array.isArray(opts.apps)) {
+    const winTabs = listWindowsBrowserFallbackFromApps(opts.apps).filter((t) => !cdpBrowsers.has(t.browser));
+    tabs.push(...winTabs);
+  }
   return tabs;
 }
 var TabHandle = class {
@@ -23167,16 +23319,27 @@ var TabHandle = class {
     this.title = meta2.title || "";
     this.windowIndex = meta2.windowIndex || 1;
     this.tabIndex = meta2.tabIndex || 1;
+    this.windowId = meta2.windowId || null;
+    this.pid = meta2.pid || null;
     this.wsUrl = meta2.wsUrl || "";
     this.cdpPort = meta2.cdpPort || null;
-    this.backend = meta2.backend || "applescript";
+    this.backend = meta2.backend || (IS_WINDOWS3 ? "window" : "applescript");
     this._runtime = runtime;
+  }
+  async _getBrowserApp() {
+    const target = this.pid || appNameForBrowser(this.browser);
+    return this._runtime.getApp(target, { quiet: true, snapshot: false, launch: false });
   }
   async focus() {
     this._runtime._checkCancel();
     if (this.backend === "cdp" && this.cdpPort) {
       await fetch(`http://127.0.0.1:${this.cdpPort}/json/activate/${this.id}`);
       return { ok: true, id: this.id, backend: "cdp" };
+    }
+    if (IS_WINDOWS3 || this.backend === "window") {
+      const app = await this._getBrowserApp();
+      await app.focus(this.windowId ? { windowId: this.windowId } : {});
+      return { ok: true, id: this.id, backend: "window" };
     }
     const appName = appNameForBrowser(this.browser);
     const script = this.browser === "safari" ? `tell application "${appName}"
@@ -23197,6 +23360,16 @@ var TabHandle = class {
       this.url = url;
       return { ok: true, url, frameId: res?.frameId, backend: "cdp" };
     }
+    if (IS_WINDOWS3 || this.backend === "window") {
+      const app = await this._getBrowserApp();
+      await app.focus(this.windowId ? { windowId: this.windowId } : {});
+      await this._runtime.sleep(100);
+      await app.hotkey("ctrl+l");
+      await this._runtime.sleep(80);
+      await app.paste(String(url), { submit: true });
+      this.url = url;
+      return { ok: true, url, backend: "window" };
+    }
     const appName = appNameForBrowser(this.browser);
     const esc2 = escapeAppleScriptString(url);
     const script = `tell application "${appName}" to set URL of tab ${this.tabIndex} of window ${this.windowIndex} to "${esc2}"`;
@@ -23216,6 +23389,11 @@ var TabHandle = class {
         throw new Error(res.exceptionDetails.text || "Page JS evaluation error");
       }
       return res?.result?.value;
+    }
+    if (IS_WINDOWS3 || this.backend === "window") {
+      throw new Error(
+        `DOM JavaScript evaluation on Windows requires Chrome/Edge remote debugging (CDP). Launch ${this.browser} with --remote-debugging-port=9222, or use app.snapshot() / tab.screenshot() for window-level control.`
+      );
     }
     const appName = appNameForBrowser(this.browser);
     const esc2 = escapeAppleScriptString(expression);
@@ -23238,14 +23416,21 @@ var TabHandle = class {
       if (emit) await this._runtime._emitImageInternal(out);
       return { ok: true, backend: "cdp", emitted: emit };
     }
-    const app = await this._runtime.getApp(appNameForBrowser(this.browser), { quiet: true, snapshot: false });
-    return app.screenshot({ emit });
+    const app = await this._getBrowserApp();
+    return app.screenshot({ windowId: this.windowId || void 0, emit });
   }
   async close() {
     this._runtime._checkCancel();
     if (this.backend === "cdp" && this.cdpPort) {
       await fetch(`http://127.0.0.1:${this.cdpPort}/json/close/${this.id}`);
       return { ok: true, closed: true };
+    }
+    if (IS_WINDOWS3 || this.backend === "window") {
+      const app = await this._getBrowserApp();
+      await app.focus(this.windowId ? { windowId: this.windowId } : {});
+      await this._runtime.sleep(80);
+      await app.hotkey("ctrl+w");
+      return { ok: true, closed: true, backend: "window" };
     }
     const appName = appNameForBrowser(this.browser);
     await runOsascript(`tell application "${appName}" to close tab ${this.tabIndex} of window ${this.windowIndex}`);
@@ -23255,26 +23440,38 @@ var TabHandle = class {
 var BrowserHandle = class {
   constructor(browserName, runtime) {
     this.name = normalizeBrowserName(browserName);
-    this.appName = appNameForBrowser(this.name);
+    this.appName = BROWSER_APP_NAMES[this.name] || appNameForBrowser(this.name);
     this._runtime = runtime;
   }
   async listTabs() {
     this._runtime._checkCancel();
-    if (this.name === "chrome") {
-      const cdp = await discoverCdpTargets();
-      if (cdp && cdp.targets.length > 0) return cdp.targets;
+    const endpoints = await discoverAllCdpEndpoints();
+    const matching = endpoints.find((e) => e.browser === this.name) || (this.name === "chrome" ? endpoints[0] : null);
+    if (matching && matching.targets.length > 0) {
+      return matching.targets;
     }
-    return listBrowserTabsAppleScript(this.name);
+    if (IS_MACOS2) {
+      return listBrowserTabsAppleScript(this.name);
+    }
+    if (IS_WINDOWS3 && this._runtime && typeof this._runtime._listAppsRaw === "function") {
+      const apps = await this._runtime._listAppsRaw();
+      return listWindowsBrowserFallbackFromApps(apps, this.name);
+    }
+    return [];
   }
   async getTab(query) {
     const tabs = await this.listTabs();
     let match = null;
     if (typeof query === "string") {
-      match = tabs.find((t) => t.id === query || t.url.includes(query) || t.title.toLowerCase().includes(query.toLowerCase()));
+      match = tabs.find(
+        (t) => t.id === query || t.url && t.url.includes(query) || t.title && t.title.toLowerCase().includes(query.toLowerCase())
+      );
     } else if (query && typeof query === "object") {
       if (query.id) match = tabs.find((t) => t.id === query.id);
-      else if (query.url) match = tabs.find((t) => t.url.includes(query.url));
-      else if (query.title) match = tabs.find((t) => t.title.toLowerCase().includes(String(query.title).toLowerCase()));
+      else if (query.url) match = tabs.find((t) => (t.url || "").includes(query.url));
+      else if (query.title) {
+        match = tabs.find((t) => (t.title || "").toLowerCase().includes(String(query.title).toLowerCase()));
+      }
     } else {
       match = tabs[0] || null;
     }
@@ -23285,26 +23482,50 @@ var BrowserHandle = class {
   }
   async createTab(url) {
     this._runtime._checkCancel();
-    if (this.name === "chrome") {
-      const cdp = await discoverCdpTargets();
-      if (cdp) {
-        const res = await fetch(`http://127.0.0.1:${cdp.port}/json/new?${encodeURIComponent(url)}`, { method: "PUT" });
-        if (res.ok) {
-          const target = await res.json();
-          return new TabHandle(
-            {
-              id: target.id,
-              browser: "chrome",
-              title: target.title || "",
-              url: target.url || url,
-              wsUrl: target.webSocketDebuggerUrl || "",
-              cdpPort: cdp.port,
-              backend: "cdp"
-            },
-            this._runtime
-          );
-        }
+    const cdp = await discoverCdpTargets(this.name);
+    if (cdp) {
+      let res = await fetch(`http://127.0.0.1:${cdp.port}/json/new?${encodeURIComponent(url)}`, { method: "PUT" });
+      if (!res.ok && res.status === 405) {
+        res = await fetch(`http://127.0.0.1:${cdp.port}/json/new?${encodeURIComponent(url)}`);
       }
+      if (res.ok) {
+        const target = await res.json();
+        return new TabHandle(
+          {
+            id: target.id,
+            browser: cdp.browser,
+            title: target.title || "",
+            url: target.url || url,
+            wsUrl: target.webSocketDebuggerUrl || "",
+            cdpPort: cdp.port,
+            backend: "cdp"
+          },
+          this._runtime
+        );
+      }
+    }
+    if (IS_WINDOWS3) {
+      const exe = findWindowsBrowserExe(this.name);
+      try {
+        const child = spawn2(exe, [String(url)], {
+          detached: true,
+          stdio: "ignore",
+          windowsHide: true
+        });
+        child.unref();
+      } catch {
+        await this._runtime.open(String(url));
+      }
+      await this._runtime.sleep(800);
+      const tabs = await this.listTabs();
+      const matched = tabs[0] || {
+        id: `win:${this.name}:${Date.now()}`,
+        browser: this.name,
+        url: String(url),
+        title: "",
+        backend: "window"
+      };
+      return new TabHandle({ ...matched, url: String(url) }, this._runtime);
     }
     const esc2 = escapeAppleScriptString(url);
     const script = this.name === "safari" ? `tell application "${this.appName}"
@@ -23336,53 +23557,61 @@ var BrowserHandle = class {
 };
 
 // cua-runtime.mjs
-var HELPER_BIN = path2.join(BIN_DIR, "MacCuaHelper");
-var PERMISSIONS_PATH = path2.join(STATE_DIR, "permissions.json");
-var HISTORY_PATH = path2.join(STATE_DIR, "history.jsonl");
-var SCREENSHOTS_DIR = path2.join(STATE_DIR, "screenshots");
+var HELPER_NAME = IS_WINDOWS ? "WinCuaHelper" : "MacCuaHelper";
+var HELPER_BIN = path3.join(BIN_DIR, IS_WINDOWS ? "WinCuaHelper.exe" : "MacCuaHelper");
+var PERMISSIONS_PATH = path3.join(STATE_DIR, "permissions.json");
+var HISTORY_PATH = path3.join(STATE_DIR, "history.jsonl");
+var SCREENSHOTS_DIR = path3.join(STATE_DIR, "screenshots");
+var PRIMARY_MODIFIER = IS_WINDOWS ? "ctrl" : "cmd";
 var DEFAULT_DENIED_APPS = [
   "1Password",
+  "1Password.exe",
   "com.1password.1password",
   "Keychain Access",
   "com.apple.keychainaccess",
   "Bitwarden",
-  "com.bitwarden.desktop"
+  "Bitwarden.exe",
+  "com.bitwarden.desktop",
+  "KeePass",
+  "KeePass.exe",
+  "KeePassXC",
+  "KeePassXC.exe"
 ];
 function loadPermissionsFile() {
   ensureStateDir();
-  if (!fs2.existsSync(PERMISSIONS_PATH)) {
+  if (!fs3.existsSync(PERMISSIONS_PATH)) {
     const initial = {
       mode: "allowlist-except-denied",
       deniedApps: DEFAULT_DENIED_APPS,
       allowedApps: []
     };
-    fs2.writeFileSync(PERMISSIONS_PATH, JSON.stringify(initial, null, 2), { mode: 384 });
+    fs3.writeFileSync(PERMISSIONS_PATH, JSON.stringify(initial, null, 2), { mode: 384 });
     return initial;
   }
   try {
-    return JSON.parse(fs2.readFileSync(PERMISSIONS_PATH, "utf8"));
+    return JSON.parse(fs3.readFileSync(PERMISSIONS_PATH, "utf8"));
   } catch {
     return { mode: "allowlist-except-denied", deniedApps: DEFAULT_DENIED_APPS, allowedApps: [] };
   }
 }
 function savePermissionsFile(data2) {
   ensureStateDir();
-  fs2.writeFileSync(PERMISSIONS_PATH, JSON.stringify(data2, null, 2), { mode: 384 });
+  fs3.writeFileSync(PERMISSIONS_PATH, JSON.stringify(data2, null, 2), { mode: 384 });
 }
 function appendHistory(entry) {
   try {
     ensureStateDir();
     const record2 = { ts: (/* @__PURE__ */ new Date()).toISOString(), ...entry };
-    fs2.appendFileSync(HISTORY_PATH, JSON.stringify(record2) + "\n", { mode: 384 });
+    fs3.appendFileSync(HISTORY_PATH, JSON.stringify(record2) + "\n", { mode: 384 });
   } catch {
   }
 }
 function pruneOldScreenshots(maxFiles = 50) {
   try {
-    if (!fs2.existsSync(SCREENSHOTS_DIR)) return;
-    const files = fs2.readdirSync(SCREENSHOTS_DIR).filter((f) => f.endsWith(".png")).map((f) => ({ name: f, mtime: fs2.statSync(path2.join(SCREENSHOTS_DIR, f)).mtimeMs })).sort((a, b) => b.mtime - a.mtime);
+    if (!fs3.existsSync(SCREENSHOTS_DIR)) return;
+    const files = fs3.readdirSync(SCREENSHOTS_DIR).filter((f) => f.endsWith(".png")).map((f) => ({ name: f, mtime: fs3.statSync(path3.join(SCREENSHOTS_DIR, f)).mtimeMs })).sort((a, b) => b.mtime - a.mtime);
     for (const stale of files.slice(maxFiles)) {
-      fs2.unlinkSync(path2.join(SCREENSHOTS_DIR, stale.name));
+      fs3.unlinkSync(path3.join(SCREENSHOTS_DIR, stale.name));
     }
   } catch {
   }
@@ -23390,8 +23619,9 @@ function pruneOldScreenshots(maxFiles = 50) {
 function callHelper(subcmd, payload = {}, timeoutMs = 2e4) {
   assertNotCanceled();
   return new Promise((resolve, reject) => {
-    const child = spawn2(HELPER_BIN, [subcmd], {
-      stdio: ["pipe", "pipe", "pipe"]
+    const child = spawn3(HELPER_BIN, [subcmd], {
+      stdio: ["pipe", "pipe", "pipe"],
+      windowsHide: true
     });
     let stdout = "";
     let stderr = "";
@@ -23403,7 +23633,7 @@ function callHelper(subcmd, payload = {}, timeoutMs = 2e4) {
         child.kill("SIGKILL");
       } catch {
       }
-      reject(new Error(`MacCuaHelper ${subcmd} timed out after ${timeoutMs}ms`));
+      reject(new Error(`${HELPER_NAME} ${subcmd} timed out after ${timeoutMs}ms`));
     }, timeoutMs);
     child.stdout.on("data", (d) => {
       stdout += d.toString("utf8");
@@ -23423,14 +23653,14 @@ function callHelper(subcmd, payload = {}, timeoutMs = 2e4) {
       clearTimeout(timer);
       const trimmed = stdout.trim();
       if (!trimmed) {
-        reject(new Error(`MacCuaHelper ${subcmd} exited (code=${code}, signal=${signal}): ${stderr.trim() || "no output"}`));
+        reject(new Error(`${HELPER_NAME} ${subcmd} exited (code=${code}, signal=${signal}): ${stderr.trim() || "no output"}`));
         return;
       }
       try {
         const parsed = JSON.parse(trimmed);
         resolve(parsed);
       } catch {
-        reject(new Error(`MacCuaHelper ${subcmd} returned non-JSON: ${trimmed.slice(0, 300)} ${stderr.slice(0, 300)}`));
+        reject(new Error(`${HELPER_NAME} ${subcmd} returned non-JSON: ${trimmed.slice(0, 300)} ${stderr.slice(0, 300)}`));
       }
     });
     child.stdin.write(JSON.stringify(payload));
@@ -23465,6 +23695,7 @@ function formatSnapshotSummary(snap, maxLines = 120) {
   return [header, "Windows:", ...winLines.length ? winLines : ["  (none)"], `Elements (${snap.elementCount}${snap.truncated ? ", truncated" : ""}):`, ...elLines].join("\n");
 }
 var ACTIONABLE_ANNOTATION_ROLES = /* @__PURE__ */ new Set([
+  // macOS Accessibility roles
   "AXButton",
   "AXCheckBox",
   "AXSwitch",
@@ -23483,9 +23714,92 @@ var ACTIONABLE_ANNOTATION_ROLES = /* @__PURE__ */ new Set([
   "AXDisclosureTriangle",
   "AXSegmentedControl",
   "AXIncrementor",
-  "AXColorWell"
+  "AXColorWell",
+  // Windows UI Automation roles
+  "Button",
+  "CheckBox",
+  "RadioButton",
+  "ComboBox",
+  "Edit",
+  "Document",
+  "Hyperlink",
+  "TabItem",
+  "Slider",
+  "MenuItem",
+  "SplitButton",
+  "Spinner"
 ]);
-var ACTIONABLE_AX_ACTIONS = /* @__PURE__ */ new Set(["AXPress", "AXConfirm", "AXPick", "AXOpen", "AXIncrement", "AXDecrement"]);
+var CONTAINER_OR_TEXT_ROLES = /* @__PURE__ */ new Set([
+  // macOS
+  "AXStaticText",
+  "AXImage",
+  "AXGroup",
+  "AXRow",
+  "AXCell",
+  "AXOutlineRow",
+  "AXScrollArea",
+  "AXWindow",
+  // Windows UIA
+  "Text",
+  "Image",
+  "Pane",
+  "Group",
+  "Window",
+  "Custom",
+  "ScrollBar",
+  "TitleBar",
+  "StatusBar",
+  "Header",
+  "ToolBar",
+  "MenuBar",
+  "Tab",
+  "List",
+  "Tree",
+  "Table"
+]);
+var ACTIONABLE_AX_ACTIONS = /* @__PURE__ */ new Set([
+  // macOS AX actions
+  "AXPress",
+  "AXConfirm",
+  "AXPick",
+  "AXOpen",
+  "AXIncrement",
+  "AXDecrement",
+  // Windows UIA actions
+  "Invoke",
+  "Toggle",
+  "Select",
+  "SetValue",
+  "ExpandCollapse",
+  "Expand"
+]);
+var ROLE_ALIASES = {
+  button: ["button", "axbutton", "splitbutton", "axtoolbarbutton", "axmenubutton"],
+  edit: ["edit", "document", "axtextfield", "axtextarea", "axsearchfield", "axsecuretextfield"],
+  textfield: ["edit", "document", "axtextfield", "axsearchfield", "axsecuretextfield"],
+  textarea: ["document", "edit", "axtextarea"],
+  document: ["document", "edit", "axtextarea"],
+  checkbox: ["checkbox", "axcheckbox", "axswitch"],
+  radiobutton: ["radiobutton", "axradiobutton"],
+  combobox: ["combobox", "axcombobox", "axpopupbutton"],
+  link: ["hyperlink", "axlink"],
+  hyperlink: ["hyperlink", "axlink"],
+  tab: ["tabitem", "tab", "axtab"],
+  tabitem: ["tabitem", "axtab"],
+  menuitem: ["menuitem", "axmenuitem"],
+  text: ["text", "axstatictext"],
+  statictext: ["text", "axstatictext"]
+};
+function matchesRole(elementRole, queryRole) {
+  const role = String(elementRole || "").toLowerCase();
+  const want = String(queryRole || "").toLowerCase();
+  if (role === want || role === `ax${want}` || role.replace(/^ax/, "") === want.replace(/^ax/, "")) {
+    return true;
+  }
+  const normalizedWant = want.replace(/^ax/, "");
+  const aliases = ROLE_ALIASES[normalizedWant];
+  return Boolean(aliases && aliases.includes(role));
+}
 function isStrictBackground(opts = {}) {
   return opts.postToPid === true || opts.background === "strict";
 }
@@ -23497,7 +23811,7 @@ function selectAnnotations(elements, mode, windowBounds = null) {
     if (!el.frame || el.frame.width < 6 || el.frame.height < 6) continue;
     if (el.enabled === false) continue;
     if (mode !== "all") {
-      if (el.role === "AXStaticText" || el.role === "AXImage" || el.role === "AXGroup" || el.role === "AXRow" || el.role === "AXCell" || el.role === "AXOutlineRow" || el.role === "AXScrollArea" || el.role === "AXWindow") {
+      if (CONTAINER_OR_TEXT_ROLES.has(el.role)) {
         const hasDirectAction = (el.actions || []).some((a) => ACTIONABLE_AX_ACTIONS.has(a));
         if (!hasDirectAction || el.frame.width > 320 || el.frame.height > 64) continue;
       } else if (!ACTIONABLE_ANNOTATION_ROLES.has(el.role)) {
@@ -23570,6 +23884,14 @@ var ElementHandle = class {
   async type(text, opts = {}) {
     return this._app.type(text, { ...opts, ref: this });
   }
+  async toggle() {
+    this._app._runtime._checkCancel();
+    return callHelper("ax-action", { pid: this._app.pid, path: this.path, action: "toggle" });
+  }
+  async select() {
+    this._app._runtime._checkCancel();
+    return callHelper("ax-action", { pid: this._app.pid, path: this.path, action: "select" });
+  }
   async focus() {
     this._app._runtime._checkCancel();
     return callHelper("ax-action", { pid: this._app.pid, path: this.path, action: "focus" });
@@ -23620,7 +23942,7 @@ var AppHandle = class {
       windowId: opts.windowId
     });
     if (!snap.ok) {
-      throw new Error(snap.error || "Failed to capture AX snapshot");
+      throw new Error(snap.error || "Failed to capture accessibility snapshot");
     }
     this._lastSnapshot = snap;
     this._byRef.clear();
@@ -23651,11 +23973,7 @@ var AppHandle = class {
         return matchText(el, query);
       }
       if (query && typeof query === "object") {
-        if (query.role) {
-          const want = String(query.role).toLowerCase();
-          const role = String(el.role || "").toLowerCase();
-          if (role !== want && role !== `ax${want}`) return false;
-        }
+        if (query.role && !matchesRole(el.role, query.role)) return false;
         if (query.title && !matchText({ title: el.title }, query.title)) return false;
         if (query.description && !matchText({ description: el.description }, query.description)) return false;
         if (query.identifier && !String(el.identifier || "").toLowerCase().includes(String(query.identifier).toLowerCase())) return false;
@@ -23714,8 +24032,9 @@ var AppHandle = class {
         if (axRes.frame) {
           await pulseClick(axRes.frame.x + axRes.frame.width / 2, axRes.frame.y + axRes.frame.height / 2, `Clicking ${this.name}`);
         }
-        appendHistory({ app: this.name, action: "click", ref: el.ref, method: "ax-background", ms: Date.now() - t0, ok: true });
-        return { ok: true, method: "ax-background", ref: el.ref, frame: axRes.frame };
+        const method2 = IS_WINDOWS ? "uia-background" : "ax-background";
+        appendHistory({ app: this.name, action: "click", ref: el.ref, method: method2, ms: Date.now() - t0, ok: true });
+        return { ok: true, method: method2, ref: el.ref, frame: axRes.frame };
       }
     }
     const pt = await this._resolveCoords(target, Boolean(opts.relative));
@@ -23734,7 +24053,7 @@ var AppHandle = class {
       delivery: strictBg ? "pid" : "hid",
       pid: this.pid
     });
-    const method = strictBg ? "cgevent-postToPid" : "cgevent";
+    const method = IS_WINDOWS ? strictBg ? "postmessage-pid" : "sendinput" : strictBg ? "cgevent-postToPid" : "cgevent";
     appendHistory({ app: this.name, action: "click", x: pt.x, y: pt.y, button, count, method, ms: Date.now() - t0, ok: res.ok });
     if (!res.ok) throw new Error(res.error || "Click failed");
     return { ...res, method };
@@ -23819,11 +24138,12 @@ var AppHandle = class {
     const strictBg = isStrictBackground(opts);
     if (opts.ref) {
       const el = this._resolveTargetElement(opts.ref);
-      if (el && preferBackground && !opts.submit) {
+      if (el && preferBackground && !opts.submit && !opts.paste) {
         const axRes = await callHelper("ax-action", { pid: this.pid, path: el.path, action: "setValue", value: str });
         if (axRes.ok) {
-          appendHistory({ app: this.name, action: "type", ref: el.ref, length: str.length, method: "ax-background", ms: Date.now() - t0, ok: true });
-          return { ok: true, method: "ax-background", ref: el.ref, length: str.length };
+          const method2 = IS_WINDOWS ? "uia-background" : "ax-background";
+          appendHistory({ app: this.name, action: "type", ref: el.ref, length: str.length, method: method2, ms: Date.now() - t0, ok: true });
+          return { ok: true, method: method2, ref: el.ref, length: str.length };
         }
       }
       if (strictBg) {
@@ -23839,7 +24159,7 @@ var AppHandle = class {
     }
     const delivery = strictBg ? "pid" : "hid";
     if (opts.clear) {
-      await callHelper("input", { op: "key", key: "a", modifiers: ["cmd"], delivery, pid: this.pid });
+      await callHelper("input", { op: "key", key: "a", modifiers: [PRIMARY_MODIFIER], delivery, pid: this.pid });
       await this._runtime.sleep(30);
       await callHelper("input", { op: "key", key: "backspace", delivery, pid: this.pid });
       await this._runtime.sleep(30);
@@ -23849,12 +24169,12 @@ var AppHandle = class {
       try {
         await this._runtime.clipboard.write(str);
         await this._runtime.sleep(60);
-        const pasteRes = await callHelper("input", { op: "key", key: "v", modifiers: ["cmd"], delivery, pid: this.pid });
+        const pasteRes = await callHelper("input", { op: "key", key: "v", modifiers: [PRIMARY_MODIFIER], delivery, pid: this.pid });
         await this._runtime.sleep(120);
         if (opts.submit) {
           await callHelper("input", { op: "key", key: "enter", delivery, pid: this.pid });
         }
-        const method2 = strictBg ? "paste-postToPid" : "paste";
+        const method2 = strictBg ? IS_WINDOWS ? "paste-pid" : "paste-postToPid" : "paste";
         appendHistory({ app: this.name, action: "type", length: str.length, submit: Boolean(opts.submit), method: method2, ms: Date.now() - t0, ok: pasteRes.ok });
         if (!pasteRes.ok) throw new Error(pasteRes.error || "Paste failed");
         return { ...pasteRes, method: method2, length: str.length };
@@ -23868,7 +24188,7 @@ var AppHandle = class {
       await this._runtime.sleep(40);
       await callHelper("input", { op: "key", key: "enter", delivery, pid: this.pid });
     }
-    const method = strictBg ? "cgevent-postToPid" : "cgevent";
+    const method = IS_WINDOWS ? strictBg ? "postmessage-pid" : "sendinput" : strictBg ? "cgevent-postToPid" : "cgevent";
     appendHistory({ app: this.name, action: "type", length: str.length, submit: Boolean(opts.submit), method, ms: Date.now() - t0, ok: res.ok });
     if (!res.ok) throw new Error(res.error || "Type failed");
     return { ...res, method };
@@ -23937,9 +24257,9 @@ var AppHandle = class {
     this._assertAllowed();
     this._runtime._checkCancel();
     ensureStateDir();
-    fs2.mkdirSync(SCREENSHOTS_DIR, { recursive: true });
+    fs3.mkdirSync(SCREENSHOTS_DIR, { recursive: true });
     pruneOldScreenshots(50);
-    const outPath = opts.savePath || path2.join(SCREENSHOTS_DIR, `app-${this.pid}-${Date.now()}.png`);
+    const outPath = opts.savePath || path3.join(SCREENSHOTS_DIR, `app-${this.pid}-${Date.now()}.png`);
     let annotations = [];
     if (opts.annotate) {
       const mode = opts.annotate === "all" ? "all" : "actionable";
@@ -24072,6 +24392,10 @@ var CuaRuntime = class {
   async _emitImageInternal(img) {
     await this._sink.emitImage(img);
   }
+  async _listAppsRaw() {
+    const st = await callHelper("state", { includeAccessory: true });
+    return st.ok ? st.apps || [] : [];
+  }
   _assertAppAllowed(name = "", bundleId = "") {
     const perms = loadPermissionsFile();
     const denied = (perms.deniedApps || []).map((s) => s.toLowerCase());
@@ -24092,7 +24416,7 @@ var CuaRuntime = class {
     if (!st.ok) throw new Error(st.error || "Failed to read OS state");
     let browserTabs = [];
     if (opts.includeBrowsers !== false) {
-      browserTabs = await listAllBrowserTabs();
+      browserTabs = await listAllBrowserTabs({ apps: st.apps || [] });
     }
     const lines = [];
     if (!this._docsShown.state && !opts.quiet) {
@@ -24132,7 +24456,8 @@ var CuaRuntime = class {
       found = apps.find((a) => a.pid === target);
     } else if (typeof target === "string") {
       const needle = target.trim().toLowerCase();
-      found = apps.find((a) => a.name.toLowerCase() === needle) || apps.find((a) => (a.bundleId || "").toLowerCase() === needle) || apps.find((a) => (a.path || "").toLowerCase() === needle) || apps.find((a) => a.name.toLowerCase().includes(needle)) || apps.find((a) => (a.bundleId || "").toLowerCase().includes(needle));
+      const needleBase = needle.replace(/\.exe$/i, "");
+      found = apps.find((a) => a.name.toLowerCase() === needle || a.name.toLowerCase() === needleBase) || apps.find((a) => (a.bundleId || "").toLowerCase() === needle || (a.bundleId || "").toLowerCase() === `${needleBase}.exe`) || apps.find((a) => (a.path || "").toLowerCase() === needle) || apps.find((a) => a.name.toLowerCase().includes(needleBase)) || apps.find((a) => (a.bundleId || "").toLowerCase().includes(needleBase)) || apps.find((a) => (a.windows || []).some((w) => (w.title || "").toLowerCase().includes(needle)));
     }
     if (!found && opts.launch !== false && typeof target === "string") {
       const launched = await callHelper("app-op", { op: "launch", target, activate: Boolean(opts.activate) });
@@ -24199,9 +24524,9 @@ var CuaRuntime = class {
   async screenshot(opts = {}) {
     this._checkCancel();
     ensureStateDir();
-    fs2.mkdirSync(SCREENSHOTS_DIR, { recursive: true });
+    fs3.mkdirSync(SCREENSHOTS_DIR, { recursive: true });
     pruneOldScreenshots(50);
-    const outPath = opts.savePath || path2.join(SCREENSHOTS_DIR, `display-${Date.now()}.png`);
+    const outPath = opts.savePath || path3.join(SCREENSHOTS_DIR, `display-${Date.now()}.png`);
     const res = await callHelper("screenshot", {
       mode: "display",
       displayIndex: opts.displayIndex ?? 0,
@@ -24292,8 +24617,8 @@ Control has been returned to the user and the CUA overlay is hidden. Ask the use
     return { ok: true, takeoverPending: true, reason };
   }
   getHistory(limit = 30) {
-    if (!fs2.existsSync(HISTORY_PATH)) return [];
-    const lines = fs2.readFileSync(HISTORY_PATH, "utf8").trim().split(/\r?\n/).filter(Boolean);
+    if (!fs3.existsSync(HISTORY_PATH)) return [];
+    const lines = fs3.readFileSync(HISTORY_PATH, "utf8").trim().split(/\r?\n/).filter(Boolean);
     return lines.slice(-limit).map((l) => {
       try {
         return JSON.parse(l);
@@ -24310,8 +24635,12 @@ Control has been returned to the user and the CUA overlay is hidden. Ask the use
 };
 
 // index.mjs
-var OUTPUT_CHAR_LIMIT = Number(process.env.MAC_CUA_OUTPUT_CHAR_LIMIT || 65e3);
-var DEFAULT_EXEC_TIMEOUT_MS = Number(process.env.MAC_CUA_EXEC_TIMEOUT_MS || 12e4);
+var OUTPUT_CHAR_LIMIT = Number(
+  process.env.CUA_REPL_OUTPUT_CHAR_LIMIT || process.env.MAC_CUA_OUTPUT_CHAR_LIMIT || 65e3
+);
+var DEFAULT_EXEC_TIMEOUT_MS = Number(
+  process.env.CUA_REPL_EXEC_TIMEOUT_MS || process.env.MAC_CUA_EXEC_TIMEOUT_MS || 12e4
+);
 function collectPatternNames(node2, out) {
   if (!node2) return;
   switch (node2.type) {
@@ -24415,8 +24744,8 @@ var PersistentReplSession = class {
         let base642 = null;
         let mimeType = "image/png";
         if (typeof img === "string") {
-          if (fs3.existsSync(img)) {
-            base642 = fs3.readFileSync(img).toString("base64");
+          if (fs4.existsSync(img)) {
+            base642 = fs4.readFileSync(img).toString("base64");
             if (img.endsWith(".jpg") || img.endsWith(".jpeg")) mimeType = "image/jpeg";
             else if (img.endsWith(".webp")) mimeType = "image/webp";
           } else {
@@ -24426,8 +24755,8 @@ var PersistentReplSession = class {
           base642 = img.toString("base64");
         } else if (img && typeof img === "object") {
           if (img.base64) base642 = img.base64;
-          else if (img.outputPath && fs3.existsSync(img.outputPath)) {
-            base642 = fs3.readFileSync(img.outputPath).toString("base64");
+          else if (img.outputPath && fs4.existsSync(img.outputPath)) {
+            base642 = fs4.readFileSync(img.outputPath).toString("base64");
           }
           if (img.mimeType) mimeType = img.mimeType;
         }
@@ -24518,14 +24847,14 @@ var PersistentReplSession = class {
   }
 };
 var session = new PersistentReplSession();
-var JS_TOOL_DESCRIPTION = `Control native macOS apps (and optionally browser tabs) via a persistent JavaScript REPL using the initialized \`cua\` API. Prefer purpose-built skills, APIs, or CLIs when available; for pure web browsing prefer your host's built-in browser tool.
+var JS_TOOL_DESCRIPTION = `Control native desktop apps on macOS and Windows (and optionally browser tabs) via a persistent JavaScript REPL using the initialized \`cua\` API. Prefer purpose-built skills, APIs, or CLIs when available; for pure web browsing prefer your host's built-in browser tool.
 
 On the first invocation of \`js\`, or after \`js_reset\`, execute exactly one entry point call below (optionally assigning it to a variable) before doing anything else. The result returns documentation and initial UI state:
 
 - Inventory all running apps, windows, displays, and browser tabs:
   \`await cua.getState();\`
-- Attach to (or launch) a native macOS app by name, bundle ID, path, or PID:
-  \`let app = await cua.getApp("Notes");\`
+- Attach to (or launch) a native desktop app by name, executable/bundle ID, path, or PID:
+  \`let app = await cua.getApp("${process.platform === "win32" ? "Notepad" : "Notes"}");\`
 - Attach to or open a browser tab when coordinating desktop + browser together:
   \`let tab = await cua.getTab({ url });\`
   \`let tab = await cua.createBrowserTab("chrome", url);\`
@@ -24535,7 +24864,7 @@ Use \`nodeRepl.write(value)\` to emit extra text and \`await nodeRepl.emitImage(
 If context was compacted mid-task, call \`await cua.rewriteDocumentation()\`.
 For required manual user steps (login, 2FA, CAPTCHA, payment), call \`await cua.requestTakeover(reason)\` and wait for the user.`;
 var server = new Server(
-  { name: "computer-use-repl", version: "1.0.0" },
+  { name: "computer-use-repl", version: "1.1.0" },
   { capabilities: { tools: {} } }
 );
 server.setRequestHandler(ListToolsRequestSchema, async () => ({

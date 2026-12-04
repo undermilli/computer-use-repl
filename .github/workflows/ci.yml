@@ -33,13 +33,110 @@ jobs:
           cd ..
           git diff --exit-code scripts/cua-repl-server.mjs
 
-      - name: Compile native macOS Swift binaries via ensure-native.sh
+      - name: Compile native macOS Swift binaries via ensure-native.mjs
         run: |
           chmod +x scripts/*.sh scripts/*.mjs
-          CUA_REPL_STATE_DIR="$RUNNER_TEMP/cua-state" ./scripts/ensure-native.sh
+          CUA_REPL_STATE_DIR="$RUNNER_TEMP/cua-state" node ./scripts/ensure-native.mjs
           "$RUNNER_TEMP/cua-state/bin/MacCuaHelper" permissions <<< '{}'
 
       - name: Smoke test hooks
         run: |
-          echo '{"terminationReason":"NO_TOOL_CALL"}' | CUA_REPL_STATE_DIR="$RUNNER_TEMP/cua-state" ./scripts/run-hook.sh ./scripts/hook-stop.mjs
-          echo '{"toolCall":{"name":"call_mcp_tool","args":{"ServerName":"computer-use-repl_cua-repl","ToolName":"js","Arguments":{"code":"cua.permissions.allow(\"1Password\")"}}}}' | ./scripts/run-hook.sh ./scripts/hook-pre-tool.mjs | grep -q '"force_ask"'
+          echo '{"terminationReason":"NO_TOOL_CALL"}' | CUA_REPL_STATE_DIR="$RUNNER_TEMP/cua-state" node ./scripts/hook-stop.mjs
+          echo '{"toolCall":{"name":"call_mcp_tool","args":{"ServerName":"computer-use-repl_cua-repl","ToolName":"js","Arguments":{"code":"cua.permissions.allow(\"1Password\")"}}}}' | node ./scripts/hook-pre-tool.mjs | grep -q '"force_ask"'
+
+  verify-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Verify JSON manifests
+        shell: pwsh
+        run: |
+          node -e "const fs = require('fs'); for (const f of ['plugin.json', 'mcp_config.json', 'hooks.json']) { JSON.parse(fs.readFileSync(f, 'utf8')); console.log('Valid JSON:', f); }"
+
+      - name: Verify bundled server is up to date with src/
+        shell: pwsh
+        run: |
+          Push-Location src
+          npm ci
+          npm run build
+          Pop-Location
+          git diff --exit-code --ignore-cr-at-eol scripts/cua-repl-server.mjs
+
+      - name: Compile native Windows helpers from clean state (no src/node_modules)
+        shell: pwsh
+        run: |
+          Remove-Item -Recurse -Force src/node_modules -ErrorAction SilentlyContinue
+          $stateDir = Join-Path $env:RUNNER_TEMP "cua-win-state"
+          $env:CUA_REPL_STATE_DIR = $stateDir
+          node ./scripts/ensure-native.mjs
+          $helper = Join-Path $stateDir "bin\WinCuaHelper.exe"
+          $guardian = Join-Path $stateDir "bin\WinCuaGuardian.exe"
+          if (-not (Test-Path $helper)) { throw "Missing WinCuaHelper.exe" }
+          if (-not (Test-Path $guardian)) { throw "Missing WinCuaGuardian.exe" }
+          $perm = '{}' | & $helper permissions | ConvertFrom-Json
+          if (-not $perm.ok -or -not $perm.accessibility) { throw "permissions failed" }
+          $st = '{}' | & $helper state | ConvertFrom-Json
+          if (-not $st.ok) { throw "state failed" }
+          Write-Output "WinCuaHelper OK: platform=$($perm.platform) displays=$($st.displays.Count)"
+
+      - name: Smoke test hooks and MCP server stdio handshake
+        shell: pwsh
+        run: |
+          $stateDir = Join-Path $env:RUNNER_TEMP "cua-win-state"
+          $env:CUA_REPL_STATE_DIR = $stateDir
+          $env:CUA_REPL_NO_OVERLAY = "1"
+          $stopOut = '{"terminationReason":"NO_TOOL_CALL"}' | node ./scripts/hook-stop.mjs
+          if ($stopOut.Trim() -ne "{}") { throw "Unexpected hook-stop output: $stopOut" }
+          $prePayload = '{"toolCall":{"name":"call_mcp_tool","args":{"ServerName":"computer-use-repl_cua-repl","ToolName":"js","Arguments":{"code":"cua.permissions.allow(\"1Password\")"}}}}'
+          $preOut = $prePayload | node ./scripts/hook-pre-tool.mjs | ConvertFrom-Json
+          if ($preOut.decision -ne "force_ask") { throw "Expected force_ask from hook-pre-tool" }
+          @'
+          const { spawn } = require("child_process");
+          const child = spawn(process.execPath, ["scripts/run-mcp.mjs"], {
+            env: { ...process.env, CUA_REPL_NO_OVERLAY: "1" },
+            stdio: ["pipe", "pipe", "pipe"]
+          });
+          let buf = "";
+          const responses = new Map();
+          child.stdout.on("data", (d) => {
+            buf += d.toString("utf8");
+            let idx;
+            while ((idx = buf.indexOf("\n")) >= 0) {
+              const line = buf.slice(0, idx).trim();
+              buf = buf.slice(idx + 1);
+              if (!line) continue;
+              const msg = JSON.parse(line);
+              if (msg.id) responses.set(msg.id, msg);
+            }
+          });
+          function send(obj) { child.stdin.write(JSON.stringify(obj) + "\n"); }
+          async function waitFor(id, ms = 15000) {
+            const end = Date.now() + ms;
+            while (Date.now() < end) {
+              if (responses.has(id)) return responses.get(id);
+              await new Promise((r) => setTimeout(r, 40));
+            }
+            throw new Error("Timeout waiting for MCP response id=" + id);
+          }
+          (async () => {
+            send({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2024-11-05", capabilities: {}, clientInfo: { name: "ci", version: "1.0.0" } } });
+            await waitFor(1);
+            send({ jsonrpc: "2.0", method: "notifications/initialized" });
+            send({ jsonrpc: "2.0", id: 2, method: "tools/list", params: {} });
+            const tools = await waitFor(2);
+            const names = (tools.result.tools || []).map((t) => t.name);
+            if (!names.includes("js") || !names.includes("turn_ended")) throw new Error("Missing tools: " + names.join(","));
+            send({ jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "js", arguments: { code: "await cua.checkPermissions()", title: "CI check" } } });
+            const callRes = await waitFor(3);
+            if (callRes.result.isError) throw new Error("MCP js call failed: " + JSON.stringify(callRes));
+            send({ jsonrpc: "2.0", id: 4, method: "tools/call", params: { name: "turn_ended", arguments: {} } });
+            await waitFor(4);
+            child.kill();
+            console.log("MCP E2E CI check passed!");
+          })().catch((e) => { console.error(e); child.kill(); process.exit(1); });
+          '@ | node

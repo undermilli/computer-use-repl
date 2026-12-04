@@ -8,7 +8,7 @@ try {
 
 let payload = {};
 try {
-  payload = JSON.parse(raw || "{}");
+  payload = JSON.parse((raw || "{}").replace(/^\uFEFF/, ""));
 } catch {}
 
 const toolCall = payload.toolCall || {};

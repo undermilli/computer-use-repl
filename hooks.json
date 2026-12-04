@@ -3,7 +3,7 @@
     "Stop": [
       {
         "type": "command",
-        "command": "./scripts/run-hook.sh ./scripts/hook-stop.mjs",
+        "command": "node ./scripts/hook-stop.mjs",
         "timeout": 5
       }
     ],
@@ -13,7 +13,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "./scripts/run-hook.sh ./scripts/hook-pre-tool.mjs",
+            "command": "node ./scripts/hook-pre-tool.mjs",
             "timeout": 5
           }
         ]

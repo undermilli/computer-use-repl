@@ -4,31 +4,67 @@ import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
 
+export const IS_WINDOWS = process.platform === "win32";
+export const IS_MACOS = process.platform === "darwin";
+
 export const STATE_DIR =
+  process.env.CUA_REPL_STATE_DIR ||
   process.env.MAC_CUA_STATE_DIR ||
   process.env.PLUGIN_DATA ||
   path.join(os.homedir(), ".computer-use-repl");
 
-export const BIN_DIR = process.env.MAC_CUA_BIN_DIR || path.join(STATE_DIR, "bin");
+export const BIN_DIR =
+  process.env.CUA_REPL_BIN_DIR ||
+  process.env.MAC_CUA_BIN_DIR ||
+  path.join(STATE_DIR, "bin");
+
 export const GUARDIAN_SOCKET = path.join(STATE_DIR, "guardian.sock");
+export const GUARDIAN_ENDPOINT_FILE = path.join(STATE_DIR, "guardian.json");
 export const CANCEL_FLAG_PATH = path.join(STATE_DIR, "cancel.flag");
-export const GUARDIAN_BIN = path.join(BIN_DIR, "MacCuaGuardian.app", "Contents", "MacOS", "MacCuaGuardian");
+export const GUARDIAN_BIN = IS_WINDOWS
+  ? path.join(BIN_DIR, "WinCuaGuardian.exe")
+  : path.join(BIN_DIR, "MacCuaGuardian.app", "Contents", "MacOS", "MacCuaGuardian");
 
 export function ensureStateDir() {
   fs.mkdirSync(STATE_DIR, { recursive: true, mode: 0o700 });
 }
 
 export function isOverlayDisabled() {
-  return process.env.MAC_CUA_NO_OVERLAY === "1" || process.env.MAC_CUA_NO_OVERLAY === "true";
+  return (
+    process.env.CUA_REPL_NO_OVERLAY === "1" ||
+    process.env.CUA_REPL_NO_OVERLAY === "true" ||
+    process.env.MAC_CUA_NO_OVERLAY === "1" ||
+    process.env.MAC_CUA_NO_OVERLAY === "true"
+  );
+}
+
+function resolveGuardianConnection() {
+  if (IS_WINDOWS) {
+    if (!fs.existsSync(GUARDIAN_ENDPOINT_FILE)) return null;
+    try {
+      const meta = JSON.parse(fs.readFileSync(GUARDIAN_ENDPOINT_FILE, "utf8"));
+      if (!meta || !meta.port) return null;
+      return {
+        connectOpts: { host: meta.host || "127.0.0.1", port: Number(meta.port) },
+        token: meta.token || ""
+      };
+    } catch {
+      return null;
+    }
+  }
+  if (!fs.existsSync(GUARDIAN_SOCKET)) return null;
+  return { connectOpts: GUARDIAN_SOCKET, token: null };
 }
 
 export function sendGuardianCommand(payload, timeoutMs = 1200) {
   return new Promise((resolve) => {
-    if (!fs.existsSync(GUARDIAN_SOCKET)) {
+    const conn = resolveGuardianConnection();
+    if (!conn) {
       resolve({ ok: false, error: "guardian_not_running" });
       return;
     }
-    const client = net.createConnection(GUARDIAN_SOCKET);
+
+    const client = net.createConnection(conn.connectOpts);
     let buf = "";
     let settled = false;
 
@@ -43,7 +79,8 @@ export function sendGuardianCommand(payload, timeoutMs = 1200) {
     const timer = setTimeout(() => done({ ok: false, error: "guardian_timeout" }), timeoutMs);
 
     client.on("connect", () => {
-      client.write(JSON.stringify(payload) + "\n");
+      const wire = conn.token !== null ? { ...payload, token: conn.token } : payload;
+      client.write(JSON.stringify(wire) + "\n");
     });
     client.on("data", (chunk) => {
       buf += chunk.toString("utf8");
@@ -71,12 +108,21 @@ export async function ensureGuardianRunning() {
 
   if (!fs.existsSync(GUARDIAN_BIN)) return false;
 
+  // Clean up stale endpoint file on Windows before spawning fresh guardian
+  if (IS_WINDOWS) {
+    try {
+      if (fs.existsSync(GUARDIAN_ENDPOINT_FILE)) fs.unlinkSync(GUARDIAN_ENDPOINT_FILE);
+    } catch {}
+  }
+
   try {
     const child = spawn(GUARDIAN_BIN, [], {
       detached: true,
       stdio: "ignore",
+      windowsHide: true,
       env: {
         ...process.env,
+        CUA_REPL_STATE_DIR: STATE_DIR,
         MAC_CUA_STATE_DIR: STATE_DIR
       }
     });
@@ -85,7 +131,7 @@ export async function ensureGuardianRunning() {
     return false;
   }
 
-  for (let i = 0; i < 20; i++) {
+  for (let i = 0; i < 25; i++) {
     await new Promise((r) => setTimeout(r, 80));
     const res = await sendGuardianCommand({ cmd: "ping" }, 300);
     if (res.ok) return true;

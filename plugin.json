@@ -2,8 +2,8 @@
   "$schema": "https://antigravity.google/schemas/v1/plugin.json",
   "name": "computer-use-repl",
   "displayName": "Computer Use REPL",
-  "version": "1.0.0",
-  "description": "Cross-platform-ready Persistent JavaScript REPL MCP plugin for native desktop automation (macOS Accessibility Tree, CGEventPostToPid, ScreenCaptureKit, Vision OCR & Esc-cancelable cursor overlay; Windows support planned).",
+  "version": "1.1.0",
+  "description": "Cross-platform Persistent JavaScript REPL MCP plugin for native macOS & Windows desktop automation (AXUIElement / UI Automation, CGEventPostToPid / PostMessage, ScreenCaptureKit / PrintWindow, Vision / WinRT OCR & Esc-cancelable cursor overlay).",
   "author": {
     "name": "Undermilli",
     "url": "https://github.com/undermilli"

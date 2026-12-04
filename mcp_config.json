@@ -1,11 +1,12 @@
 {
   "mcpServers": {
     "cua-repl": {
-      "command": "/bin/sh",
+      "command": "node",
       "args": [
-        "${PLUGIN_ROOT}/scripts/run-mcp.sh"
+        "${PLUGIN_ROOT}/scripts/run-mcp.mjs"
       ],
       "env": {
+        "CUA_REPL_OUTPUT_CHAR_LIMIT": "65000",
         "MAC_CUA_OUTPUT_CHAR_LIMIT": "65000"
       }
     }
