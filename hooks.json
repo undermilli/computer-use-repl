@@ -1,0 +1,23 @@
+{
+  "computer-use-repl-lifecycle": {
+    "Stop": [
+      {
+        "type": "command",
+        "command": "./scripts/run-hook.sh ./scripts/hook-stop.mjs",
+        "timeout": 5
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "call_mcp_tool|.*cua-repl.*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "./scripts/run-hook.sh ./scripts/hook-pre-tool.mjs",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -1,0 +1,45 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  verify-macos:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Verify JSON manifests
+        run: |
+          node -e '
+            const fs = require("fs");
+            for (const f of ["plugin.json", "mcp_config.json", "hooks.json"]) {
+              JSON.parse(fs.readFileSync(f, "utf8"));
+              console.log("Valid JSON:", f);
+            }
+          '
+
+      - name: Verify bundled server is up to date with src/
+        run: |
+          cd src
+          npm ci
+          npm run build
+          cd ..
+          git diff --exit-code scripts/cua-repl-server.mjs
+
+      - name: Compile native macOS Swift binaries via ensure-native.sh
+        run: |
+          chmod +x scripts/*.sh scripts/*.mjs
+          CUA_REPL_STATE_DIR="$RUNNER_TEMP/cua-state" ./scripts/ensure-native.sh
+          "$RUNNER_TEMP/cua-state/bin/MacCuaHelper" permissions <<< '{}'
+
+      - name: Smoke test hooks
+        run: |
+          echo '{"terminationReason":"NO_TOOL_CALL"}' | CUA_REPL_STATE_DIR="$RUNNER_TEMP/cua-state" ./scripts/run-hook.sh ./scripts/hook-stop.mjs
+          echo '{"toolCall":{"name":"call_mcp_tool","args":{"ServerName":"computer-use-repl_cua-repl","ToolName":"js","Arguments":{"code":"cua.permissions.allow(\"1Password\")"}}}}' | ./scripts/run-hook.sh ./scripts/hook-pre-tool.mjs | grep -q '"force_ask"'

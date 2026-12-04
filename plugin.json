@@ -1,0 +1,19 @@
+{
+  "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+  "name": "computer-use-repl",
+  "displayName": "Computer Use REPL",
+  "version": "1.0.0",
+  "description": "Cross-platform-ready Persistent JavaScript REPL MCP plugin for native desktop automation (macOS Accessibility Tree, CGEventPostToPid, ScreenCaptureKit, Vision OCR & Esc-cancelable cursor overlay; Windows support planned).",
+  "author": {
+    "name": "Undermilli",
+    "url": "https://github.com/undermilli"
+  },
+  "homepage": "https://github.com/undermilli/computer-use-repl",
+  "repository": "https://github.com/undermilli/computer-use-repl",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "Check desktop Computer Use permissions and list my running apps",
+    "Inspect my active file manager window in the background and summarize visible items",
+    "Capture an annotated screenshot of a desktop app window and read its text with OCR"
+  ]
+}

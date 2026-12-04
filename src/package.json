@@ -1,0 +1,17 @@
+{
+  "name": "computer-use-repl",
+  "version": "1.0.0",
+  "type": "module",
+  "description": "Persistent JavaScript REPL MCP server for native macOS desktop automation (Accessibility Tree, ScreenCaptureKit, Vision OCR, CGEventPostToPid).",
+  "license": "MIT",
+  "scripts": {
+    "build": "esbuild index.mjs --bundle --platform=node --format=esm --target=node18 --banner:js=\"import { createRequire as __cuaCreateRequire } from 'node:module'; const require = __cuaCreateRequire(import.meta.url);\" --outfile=../scripts/cua-repl-server.mjs"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.12.1",
+    "acorn": "^8.14.1"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.0"
+  }
+}
