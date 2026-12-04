@@ -5,11 +5,22 @@
   "version": "1.1.0",
   "description": "Cross-platform Persistent JavaScript REPL MCP plugin for native macOS & Windows desktop automation (AXUIElement / UI Automation, CGEventPostToPid / PostMessage, ScreenCaptureKit / PrintWindow, Vision / WinRT OCR & Esc-cancelable cursor overlay).",
   "author": {
-    "name": "Undermilli",
-    "url": "https://github.com/undermilli"
+    "name": "Undermilli Inc.",
+    "url": "https://undermilli.com"
   },
   "homepage": "https://github.com/undermilli/computer-use-repl",
   "repository": "https://github.com/undermilli/computer-use-repl",
+  "license": "MIT",
+  "keywords": [
+    "computer-use",
+    "desktop-automation",
+    "macos",
+    "windows",
+    "accessibility",
+    "ui-automation",
+    "mcp",
+    "repl"
+  ],
   "logo": "assets/logo.svg",
   "suggestedPrompts": [
     "Check desktop Computer Use permissions and list my running apps",

@@ -1,31 +1,40 @@
 # Computer Use REPL (`computer-use-repl`)
 
-A standalone, zero-install-dependency **Persistent JavaScript REPL MCP plugin** for native desktop automation — built cleanly from scratch with platform-native backends for **macOS** (`native/macos/`) and **Windows** (`native/windows/`).
+A standalone, zero-install-dependency **Persistent JavaScript REPL MCP plugin** for native desktop automation on **macOS** (`native/macos/`) and **Windows** (`native/windows/`), built cleanly from scratch on official OS frameworks.
 
-Designed as an Antigravity plugin and also usable with any standard `stdio` MCP client (Claude Code, Cursor, etc.).
+Designed for Antigravity (local desktop App, CLI, and IDE) and also usable with any standard `stdio` MCP client.
+
+## What this plugin includes
+
+- **Local MCP server (`cua-repl`)**: Persistent async JavaScript REPL (`js`, `js_reset`, `turn_ended`) with progressive documentation and OS-native backends (`MacCuaHelper` + `MacCuaGuardian.app` on macOS; `WinCuaHelper.exe` + `WinCuaGuardian.exe` on Windows).
+- **Agent Skill (`computer-use-repl`)**: Guides single-entry-point discovery, background Accessibility/UIA automation, Set-of-Mark screenshots, OCR fallback, and safe manual takeover.
+- **Lifecycle Hooks (`Stop` & `PreToolUse`)**: Automatically hides the cursor overlay and releases the global `Esc` abort hook at the end of every turn, and prompts for explicit confirmation before modifying the protected-app allowlist.
+- **Safety Rules (`rules/AGENTS.md`)**: Prefers direct CLIs/APIs first and enforces manual takeover for authentication, 2FA, CAPTCHAs, password managers, and financial/destructive actions.
 
 ## Platform Support
 
 | Platform | Status | Native Backend |
 | :--- | :--- | :--- |
-| **macOS 13+ (Apple Silicon & Intel)** | ✅ Supported | `native/macos/` — `AXUIElement`, `CGEventPostToPid`, `ScreenCaptureKit`, Apple `Vision` OCR, `AppKit` Guardian overlay |
-| **Windows 10/11 (x64 & ARM64)** | ✅ Supported | `native/windows/` — Windows UI Automation (UIA), Win32 `SendInput` / `PostMessage` (`KEYEVENTF_UNICODE`), `PrintWindow` (`PW_RENDERFULLCONTENT`), WinRT `Windows.Media.Ocr`, layered click-through Guardian overlay & `WH_KEYBOARD_LL` Esc cancel |
+| **macOS 13+ (Apple Silicon & Intel)** | Supported | `native/macos/` — `AXUIElement`, `CGEventPostToPid`, `ScreenCaptureKit`, Apple `Vision` OCR, `AppKit` Guardian overlay |
+| **Windows 10/11 (x64 & ARM64)** | Supported | `native/windows/` — Windows UI Automation (UIA), Win32 `SendInput` / `PostMessage` (`KEYEVENTF_UNICODE`), `PrintWindow` (`PW_RENDERFULLCONTENT`), WinRT `Windows.Media.Ocr`, layered click-through Guardian overlay & `WH_KEYBOARD_LL` Esc cancel |
+
+> **Scope & Boundaries**: Runs **100% locally** on your macOS or Windows workstation (not intended for headless cloud Remote Agents). Password managers (`1Password`, `Keychain Access`, `Bitwarden`) are blocked by default in `permissions.json`.
 
 ---
 
 ## Key Features
 
-- **Persistent Async JS REPL MCP (`js`, `js_reset`, `turn_ended`)**: Instead of exposing 25+ fragmented click/type tools, a single `js` tool runs stateful `async/await` JavaScript (`acorn` AST persistence for top-level `let`/`const`/`function`) so agents can filter elements, loop, wait, and chain actions in one turn.
+- **Persistent Async JS REPL (`js`, `js_reset`, `turn_ended`)**: Instead of exposing 25+ fragmented click/type tools, a single `js` tool executes stateful `async/await` JavaScript (`acorn` AST persistence for top-level `let`/`const`/`function`) so agents can filter elements, loop, wait, and chain actions in one turn.
 - **Progressive Documentation**: Calling an entry point (`await cua.getState()` or `let app = await cua.getApp("Notepad")` / `cua.getApp("Notes")`) returns OS-aware API docs plus live UI state — keeping system prompts compact.
 - **Background-First Native Control (macOS & Windows)**:
   - **Accessibility / UI Automation Tree**: Reads UI trees (including Electron/Chromium apps) and performs background actions (`AXPress`/`AXSetValue` on macOS; UIA `Invoke`/`SetValue`/`Toggle`/`Select`/`Focus` on Windows) without stealing window focus.
   - **Strict Background Input (`{ background: "strict" }` / `{ postToPid: true }`)**: Delivers mouse, keyboard, and scroll events directly to the target process (`CGEventPostToPid` on macOS, `PostMessage`/`SendMessage` on Windows) without focusing the window or moving the physical cursor.
-  - **Full Unicode & Clipboard-Safe Paste (`app.paste(text)` / `{ paste: true }`)**: Supports full Unicode/Hangul typing (`KEYEVENTF_UNICODE` on Windows, Unicode `CGEvent` on macOS), plus clipboard-preserving paste (`Ctrl+V` on Windows, `Cmd+V` on macOS) for custom-IME editors (Hancom Office HWP, Microsoft Office, etc.).
+  - **Full Unicode & Clipboard-Safe Paste (`app.paste(text)` / `{ paste: true }`)**: Supports full Unicode/CJK typing (`KEYEVENTF_UNICODE` on Windows, Unicode `CGEvent` on macOS), plus clipboard-preserving paste (`Ctrl+V` on Windows, `Cmd+V` on macOS) for custom-IME editors (such as Hancom Office HWP or Microsoft Office).
 - **Background Window Capture + Clean Set-of-Mark**: Captures individual windows even when occluded (`ScreenCaptureKit` on macOS, `PrintWindow` `PW_RENDERFULLCONTENT` on Windows). `annotate: true` draws collision-avoided `@eN` boxes on clickable/input controls only.
-- **Multilingual Built-in OCR**: Uses Apple `VNRecognizeTextRequest` on macOS and WinRT `Windows.Media.Ocr.OcrEngine` on Windows (`ko-KR`, `en-US`, configurable) to extract text and screen coordinates for canvas/custom UIs.
+- **Multilingual Built-in OCR**: Uses Apple `VNRecognizeTextRequest` on macOS and WinRT `Windows.Media.Ocr.OcrEngine` on Windows (`en-US`, `ko-KR`, configurable) to extract text and screen coordinates for canvas/custom UIs.
 - **Agent Cursor Overlay & `Esc` Emergency Cancel**: Lightweight click-through overlay (`MacCuaGuardian.app` on macOS, `WinCuaGuardian.exe` on Windows) displays an active status pill, glides/pulses clicks, and listens for `Esc` **only** while an active turn is running — automatically cleaned up by `turn_ended` and the `Stop` hook.
-- **Zero `npm install`, Zero Heavy SDK Friction**: Ships a single bundled ESM server (`scripts/cua-repl-server.mjs`) and automatically compiles native binaries on first run into your writable plugin data directory (`swiftc` on macOS; built-in Windows .NET Framework `csc.exe` or `dotnet` on Windows — no Visual Studio or Windows SDK required).
-- **Browser Coordination (Optional)**: Supports Chrome/Edge/Brave CDP (`--remote-debugging-port=9222`) on both macOS and Windows, with zero-config AppleScript fallback on macOS and window-level fallback on Windows.
+- **Zero `npm install`, Zero Heavy SDK Friction**: Ships a single bundled ESM server (`scripts/cua-repl-server.mjs`) and compiles native binaries automatically on first run into your writable plugin data directory (`swiftc` on macOS; built-in Windows .NET Framework `csc.exe` or `dotnet` on Windows — no Visual Studio or Windows SDK required).
+- **Optional Browser Coordination**: Supports Chrome/Edge/Brave CDP (`--remote-debugging-port=9222`) on both macOS and Windows, with zero-config AppleScript fallback on macOS and window-level fallback on Windows.
 
 ---
 
@@ -39,13 +48,13 @@ Designed as an Antigravity plugin and also usable with any standard `stdio` MCP 
 ### Windows
 - **Windows 10 or Windows 11**
 - **Node.js 18+**
-- **No extra SDK required**: automatically compiles `native/windows/*.cs` using Windows' built-in .NET Framework 4.x `csc.exe` (or falls back to `dotnet` SDK if present) and built-in `System32\WinMetadata` for WinRT OCR.
+- **No extra SDK required**: compiles `native/windows/*.cs` automatically using Windows' built-in .NET Framework 4.x `csc.exe` (or falls back to `dotnet` SDK if present) and built-in `System32\WinMetadata` for WinRT OCR.
 
 ---
 
 ## Installation
 
-### Antigravity (Recommended — One Command)
+### Antigravity CLI
 
 ```bash
 agy plugin install https://github.com/undermilli/computer-use-repl
@@ -58,9 +67,9 @@ git clone https://github.com/undermilli/computer-use-repl.git
 agy plugin install ./computer-use-repl
 ```
 
-### Other MCP Clients (Claude Code, Cursor, etc.)
+### Any Standard MCP Client
 
-Register `scripts/run-mcp.mjs` as a standard cross-platform `stdio` MCP server:
+Register `scripts/run-mcp.mjs` as a cross-platform `stdio` MCP server:
 
 ```json
 {
@@ -92,7 +101,7 @@ open "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapt
 ### Windows
 - UI Automation, `PrintWindow`, and WinRT OCR work out of the box with no extra permission prompts.
 - To automate elevated (Administrator) windows, Windows UIPI requires running the host app elevated as well.
-- For Korean/English WinRT OCR, Windows uses your installed OCR language packs (`Windows Settings → Time & language → Language & region`).
+- For multilingual WinRT OCR, Windows uses your installed OCR language packs (**Windows Settings → Time & language → Language & region**).
 
 ---
 
@@ -108,18 +117,18 @@ await cua.getState();
 let app = await cua.getApp("Notepad"); // or "Notes" on macOS
 
 // 3. Find and click elements in the background (UIA Invoke / AXPress first)
-let btn = app.find({ role: "Button", title: /New|새 탭/ });
+let btn = app.find({ role: "Button", title: /New/i });
 if (btn) await btn.click();
 
 // 4. Capture a clean Set-of-Mark annotated window screenshot + OCR
 await app.screenshot({ annotate: true });
-const ocr = await app.ocr({ languages: ["ko-KR", "en-US"] });
+const ocr = await app.ocr({ languages: ["en-US", "ko-KR"] });
 
 // 5. Strict background input (never steals focus or moves physical cursor)
 await app.scroll(0, -120, { background: "strict" });
 
 // 6. Full Unicode typing or clipboard-preserving paste (Ctrl+V on Windows / Cmd+V on macOS)
-await app.paste("안녕하세요, 자동 입력 테스트입니다.");
+await app.paste("Hello from Computer Use REPL.");
 ```
 
 ---
@@ -140,7 +149,7 @@ computer-use-repl/
     └── windows/               # C# UIA/Win32/WinRT native helper & layered Guardian overlay
 ```
 
-## Development & Rebuilding the Bundle
+## Development & Validation
 
 The compiled bundle `scripts/cua-repl-server.mjs` is checked in so end users never need `npm install`. If you edit files in `src/`:
 
@@ -156,15 +165,12 @@ Validate the plugin locally:
 agy plugin validate --strict .
 ```
 
----
+## Links
 
-## 한국어 요약
-
-- **한 줄 설치**: `agy plugin install https://github.com/undermilli/computer-use-repl`
-- **크로스플랫폼 지원**: 네이티브 OS 프레임워크로 처음부터 독립 구현한 영속 JS REPL 방식의 Computer Use MCP 플러그인입니다. **macOS 13+**(`AXUIElement`, `CGEventPostToPid`, `ScreenCaptureKit`, Apple Vision OCR)와 **Windows 10/11**(UI Automation, `SendInput`/`PostMessage`, `KEYEVENTF_UNICODE`, `PrintWindow`, WinRT OCR, 클릭 통과 오버레이)을 모두 지원합니다.
-- **무설치 구조**: `npm install` 없이 단일 번들로 바로 동작하며, 첫 실행 시 macOS에서는 `swiftc`, Windows에서는 OS 내장 .NET Framework `csc.exe`(또는 `dotnet`)로 네이티브 바이너리를 자동 빌드·캐시합니다(별도 무거운 SDK 설치 불필요).
-- **안전 장치**: 비밀번호 관리자 기본 차단, 보호 앱 해제 시 강제 확인 훅(`PreToolUse`), 활성 턴 한정 `Esc` 즉시 취소, `Stop` 훅 자동 정리, 한컴오피스 한글 등 커스텀 IME 편집기용 클립보드 보존 붙여넣기(`app.paste()`, Windows `Ctrl+V` / macOS `Cmd+V` 자동 분기) 내장.
+- [Security & Privacy Policy](./SECURITY.md)
+- [Issues & Support](https://github.com/undermilli/computer-use-repl/issues)
+- [MIT License](./LICENSE)
 
 ## License
 
-[MIT](./LICENSE) © Undermilli Inc.
+[MIT](./LICENSE) © 2026 Undermilli Inc.
