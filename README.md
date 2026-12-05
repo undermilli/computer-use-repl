@@ -7,9 +7,8 @@ Designed for Antigravity (local desktop App, CLI, and IDE) and also usable with 
 ## What this plugin includes
 
 - **Local MCP server (`cua-repl`)**: Persistent async JavaScript REPL (`js`, `js_reset`, `turn_ended`) with progressive documentation and OS-native backends (`MacCuaHelper` + `MacCuaGuardian.app` on macOS; `WinCuaHelper.exe` + `WinCuaGuardian.exe` on Windows).
-- **Agent Skill (`computer-use-repl`)**: Guides single-entry-point discovery, background Accessibility/UIA automation, Set-of-Mark screenshots, OCR fallback, and safe manual takeover.
+- **Agent Skill (`computer-use-repl`)**: On-demand skill instructions guiding single-entry-point discovery, background Accessibility/UIA automation, Set-of-Mark screenshots, OCR fallback, CLI/API preference, and manual takeover for authentication, 2FA, CAPTCHAs, password managers, or sensitive confirmations.
 - **Lifecycle Hooks (`Stop` & `PreToolUse`)**: Automatically hides the cursor overlay and releases the global `Esc` abort hook at the end of every turn, and prompts for explicit confirmation before modifying the protected-app allowlist.
-- **Safety Rules (`rules/AGENTS.md`)**: Prefers direct CLIs/APIs first and enforces manual takeover for authentication, 2FA, CAPTCHAs, password managers, and financial/destructive actions.
 
 ## Platform Support
 
@@ -140,8 +139,7 @@ computer-use-repl/
 ├── plugin.json                # Antigravity plugin manifest
 ├── mcp_config.json            # Cross-platform MCP stdio server definition
 ├── hooks.json                 # Cross-platform Stop & PreToolUse lifecycle hooks
-├── skills/computer-use-repl/  # Agent skill instructions
-├── rules/AGENTS.md            # Safety & workflow guardrails
+├── skills/computer-use-repl/  # On-demand agent skill instructions & safety guardrails
 ├── scripts/                   # Cross-platform launchers, auto-builders & bundled MCP server
 ├── src/                       # Readable ESM source for the JS REPL & MCP server
 └── native/
