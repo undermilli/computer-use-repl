@@ -2,7 +2,7 @@
   "$schema": "https://antigravity.google/schemas/v1/plugin.json",
   "name": "computer-use-repl",
   "displayName": "Computer Use REPL",
-  "version": "1.1.7",
+  "version": "1.1.8",
   "description": "Cross-platform Persistent JavaScript REPL MCP plugin for native macOS & Windows desktop automation (AXUIElement / UI Automation, CGEventPostToPid / PostMessage, ScreenCaptureKit / PrintWindow, Vision / WinRT OCR & Esc-cancelable cursor overlay).",
   "author": {
     "name": "Undermilli Inc.",

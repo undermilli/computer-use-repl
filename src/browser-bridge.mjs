@@ -819,6 +819,23 @@ export function getActivePortStatus() {
   });
 }
 
+const _windowPeekLocks = new Map();
+async function withWindowPeekLock(windowKey, fn) {
+  const key = String(windowKey ?? "default");
+  const prev = _windowPeekLocks.get(key) || Promise.resolve();
+  let release;
+  const next = new Promise((r) => { release = r; });
+  const tail = prev.then(() => next, () => next);
+  _windowPeekLocks.set(key, tail);
+  await prev;
+  try {
+    return await fn();
+  } finally {
+    release();
+    if (_windowPeekLocks.get(key) === tail) _windowPeekLocks.delete(key);
+  }
+}
+
 export class TabHandle {
   constructor(meta, runtime) {
     this.id = meta.id;
@@ -837,11 +854,22 @@ export class TabHandle {
     this._cdpClient = meta._cdpClient || null;
     this._extClient = meta._extClient || null;
     this._runtime = runtime;
+    this._focusEmulated = false;
   }
 
   _hasCdp() {
     if (this.backend === "extension" && this._extClient) return true;
     return this.backend === "cdp" && Boolean(this._cdpClient || this.wsUrl);
+  }
+
+  async _ensureFocusEmulation() {
+    if (this._focusEmulated || !this._hasCdp()) return;
+    this._focusEmulated = true;
+    try {
+      await this._cdp("Emulation.setFocusEmulationEnabled", { enabled: true }, 3000);
+    } catch {
+      this._focusEmulated = false;
+    }
   }
 
   async _cdp(method, params = {}, timeoutMs = 15000) {
@@ -858,6 +886,7 @@ export class TabHandle {
   }
 
   async detach() {
+    this._focusEmulated = false;
     if (this.backend === "extension" && this._extClient) {
       return this._extClient.sendRpc("detachTab", { tabId: this.tabId }, 5000);
     }
@@ -1039,6 +1068,7 @@ export class TabHandle {
       );
     }
 
+    await this._ensureFocusEmulation();
     const pt = await this._resolveViewportPoint(target);
     const button = opts.button || "left";
     const count = Math.max(1, Math.min(3, opts.count || 1));
@@ -1108,6 +1138,7 @@ export class TabHandle {
     if (!this._hasCdp()) {
       throw new Error("tab.press() requires CDP.");
     }
+    await this._ensureFocusEmulation();
     const info = resolveCdpKey(key);
     const modifiers = buildModifierMask(opts.modifiers || []);
     const repeat = Math.max(1, Math.min(30, opts.repeat || 1));
@@ -1165,8 +1196,20 @@ export class TabHandle {
       throw new Error("Zero-focus tab.type() requires CDP (uses Input.insertText without touching clipboard or window focus).");
     }
 
+    await this._ensureFocusEmulation();
     if (opts.selector) {
       await this.click(opts.selector);
+      // Fallback DOM focus if an overlapping element (e.g. SVG/icon) intercepted the mouse hit-test
+      const selJson = JSON.stringify(opts.selector);
+      await this.eval(`(() => {
+        const el = document.querySelector(${selJson});
+        if (!el) return false;
+        const active = document.activeElement;
+        if (active !== el && !el.contains(active) && typeof el.focus === "function") {
+          el.focus({ preventScroll: true });
+        }
+        return true;
+      })()`).catch(() => {});
     }
     if (opts.clear) {
       await this.press("a", { modifiers: [IS_MACOS ? "meta" : "ctrl"] });
@@ -1188,17 +1231,121 @@ export class TabHandle {
     return { ok: true, length: str.length, method: "cdp-background" };
   }
 
-  async screenshot({ emit = true, fullPage = false } = {}) {
+  async screenshot({ emit = true, fullPage = false, timeoutMs, allowTabPeek = true, format = "png", quality } = {}) {
     this._runtime._checkCancel();
     if (this._hasCdp()) {
-      const res = await this._cdp("Page.captureScreenshot", {
-        format: "png",
+      const fmt = format === "jpeg" || format === "webp" ? format : "png";
+      const mimeType = fmt === "jpeg" ? "image/jpeg" : fmt === "webp" ? "image/webp" : "image/png";
+      const shotParams = {
+        format: fmt,
         fromSurface: true,
-        ...(fullPage ? { captureBeyondViewport: true } : {})
-      });
-      const out = { ok: true, backend: this.backend, base64: res.data, mimeType: "image/png" };
+        ...(fullPage ? { captureBeyondViewport: true } : {}),
+        ...(fmt !== "png" ? { quality: Math.max(1, Math.min(100, Number(quality) || 85)) } : {})
+      };
+      const totalTimeout = Math.max(4000, Number(timeoutMs) || 15000);
+      const canPeek = this.backend === "extension" && Boolean(this._extClient) && allowTabPeek !== false && this.tabId !== null;
+      const bgGraceMs = canPeek ? Math.min(4500, Math.max(1500, Math.floor(totalTimeout * 0.4))) : totalTimeout;
+
+      let res = null;
+      let method = "cdp-background";
+
+      if (!canPeek) {
+        res = await this._cdp("Page.captureScreenshot", shotParams, totalTimeout);
+      } else {
+        // Race a pure background capture first (zero tab switch when compositor already paints inactive tabs, e.g. macOS Chrome).
+        // Keep the pending promise alive so if we peek the tab inside the same window (without focusing the OS window),
+        // Chromium immediately flushes its compositor frame and resolves the in-flight capture.
+        let p1Settled = false;
+        let p1Val = null;
+        let p1Err = null;
+        const p1 = this._cdp("Page.captureScreenshot", shotParams, totalTimeout + 2000).then(
+          (val) => { p1Settled = true; p1Val = val; return val; },
+          (err) => { p1Settled = true; p1Err = err; throw err; }
+        );
+        // Prevent unhandled rejection if race finishes via timer before fallback reads p1
+        p1.catch(() => {});
+
+        const TIMEOUT_SENTINEL = Symbol("bg-shot-timeout");
+        let graceTimer = null;
+        const first = await Promise.race([
+          p1,
+          new Promise((resolve) => {
+            graceTimer = setTimeout(() => resolve(TIMEOUT_SENTINEL), bgGraceMs);
+          })
+        ]).catch((err) => {
+          p1Err = err;
+          return TIMEOUT_SENTINEL;
+        });
+        if (graceTimer) clearTimeout(graceTimer);
+
+        if (first !== TIMEOUT_SENTINEL && first?.data) {
+          res = first;
+        } else if (p1Settled && p1Err && !/timeout/i.test(String(p1Err.message || ""))) {
+          throw p1Err;
+        } else {
+          // Fallback for Windows/Chromium inactive-tab compositor stall: briefly select the tab WITHOUT raising/focusing the OS window, then restore immediately.
+          res = await withWindowPeekLock(this.windowId ?? "chrome", async () => {
+            let prevActiveTabId = null;
+            let switched = false;
+            try {
+              const listed = await this._extClient.sendRpc("listTabs", {}, 4000).catch(() => null);
+              const tabs = Array.isArray(listed?.tabs) ? listed.tabs : [];
+              const selfTab = tabs.find((t) => Number(t.tabId ?? t.id) === Number(this.tabId));
+              const winId = selfTab?.windowId ?? this.windowId;
+              const prevActive = tabs.find((t) => t.active && (winId == null || t.windowId === winId));
+              if (prevActive) prevActiveTabId = Number(prevActive.tabId ?? prevActive.id);
+
+              if (prevActiveTabId !== Number(this.tabId)) {
+                await this._extClient.sendRpc("activateTab", { tabId: this.tabId, focusWindow: false }, 4000);
+                switched = true;
+                await new Promise((r) => setTimeout(r, 120));
+              }
+
+              if (p1Val?.data) {
+                method = switched ? "cdp-tab-peek-restored" : "cdp-background";
+                return p1Val;
+              }
+              const retryMs = Math.max(5000, totalTimeout - bgGraceMs);
+              if (!p1Settled) {
+                let t2 = null;
+                const flushed = await Promise.race([
+                  p1,
+                  new Promise((resolve) => { t2 = setTimeout(() => resolve(TIMEOUT_SENTINEL), retryMs); })
+                ]).catch(() => TIMEOUT_SENTINEL);
+                if (t2) clearTimeout(t2);
+                if (flushed !== TIMEOUT_SENTINEL && flushed?.data) {
+                  method = switched ? "cdp-tab-peek-restored" : "cdp-background";
+                  return flushed;
+                }
+              }
+
+              const retry = await this._cdp("Page.captureScreenshot", shotParams, retryMs);
+              method = switched ? "cdp-tab-peek-restored" : "cdp-background";
+              return retry;
+            } catch (err) {
+              const msg = String(err?.message || err);
+              if (/timeout/i.test(msg)) {
+                throw new Error(
+                  `tab.screenshot() timed out after background capture and non-focus tab peek (${msg}). ` +
+                  `Ensure the browser window is on an active desktop session or not minimized/compositor-throttled.`
+                );
+              }
+              throw err;
+            } finally {
+              if (switched && Number.isInteger(prevActiveTabId) && prevActiveTabId !== Number(this.tabId)) {
+                await this._extClient.sendRpc("activateTab", { tabId: prevActiveTabId, focusWindow: false }, 4000).catch(() => {});
+              }
+            }
+          });
+        }
+      }
+
+      const bytes = res?.data ? Buffer.byteLength(res.data, "base64") : 0;
+      const out = { ok: true, backend: this.backend, base64: res.data, mimeType };
       if (emit) await this._runtime._emitImageInternal(out);
-      return { ok: true, backend: this.backend, emitted: emit };
+      return emit
+        ? { ok: true, backend: this.backend, method, bytes, emitted: true }
+        : { ok: true, backend: this.backend, method, bytes, mimeType, base64: res.data, emitted: false };
     }
     const app = await this._getBrowserApp();
     return app.screenshot({ windowId: this.windowId || undefined, emit });

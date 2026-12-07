@@ -98,7 +98,7 @@ Use the \`cua\` browser surface when coordinating native ${OS_LABEL} apps and br
 - \`await tab.navigate(url)\` — Navigate to a URL in the background.
 - \`await tab.eval(jsExpression)\` — Evaluate JavaScript in the page (CDP WebSocket on macOS/Windows, or Apple Events on macOS).
 - \`await tab.getText()\` — Extract visible page text.
-- \`await tab.screenshot({ emit: true, fullPage: false })\` — Capture page surface even when occluded or inactive (CDP \`fromSurface: true\`).
+- \`await tab.screenshot({ emit: true, fullPage: false, allowTabPeek: true, format: "png"|"jpeg"|"webp" })\` — Capture page surface in background (\`fromSurface: true\`). If Chromium stalls compositor frames on an inactive tab (common on Windows), \`allowTabPeek: true\` briefly activates the tab inside its window **without raising/focusing the OS window** and immediately restores the previous active tab. When \`emit: false\`, also returns \`base64\`, \`mimeType\`, and \`bytes\`.
 - \`await tab.close()\` — Close the tab in the background.
 - \`await tab.focus()\` — Activate the tab (blocked when \`allowForeground: false\`).
 `.trim();

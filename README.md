@@ -114,6 +114,7 @@ open "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapt
 - UI Automation, `PrintWindow`, and WinRT OCR work out of the box with no extra permission prompts.
 - To automate elevated (Administrator) windows, Windows UIPI requires running the host app elevated as well.
 - For multilingual WinRT OCR, Windows uses your installed OCR language packs (**Windows Settings → Time & language → Language & region**).
+- **Updating on Windows**: Because Windows locks files held by a running Node MCP process (`rename: Access is denied`), temporarily disable the plugin in Antigravity before running `agy plugin install` to upgrade from a local path, then re-enable it.
 
 ---
 
