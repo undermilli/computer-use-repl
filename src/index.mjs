@@ -9,6 +9,7 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import { CuaRuntime } from "./cua-runtime.mjs";
 import { closeAllBrowserCdpClients } from "./browser-bridge.mjs";
+import { startExtensionBridge, stopExtensionBridge } from "./extension-bridge.mjs";
 import {
   notifySessionStart,
   notifyTurnEnded,
@@ -318,9 +319,11 @@ If context was compacted mid-task, call \`await cua.rewriteDocumentation()\`.
 For required manual user steps (login, 2FA, CAPTCHA, payment), call \`await cua.requestTakeover(reason)\` and wait for the user.`;
 
 const server = new Server(
-  { name: "computer-use-repl", version: "1.1.4" },
+  { name: "computer-use-repl", version: "1.1.5" },
   { capabilities: { tools: {} } }
 );
+
+startExtensionBridge();
 
 server.setRequestHandler(ListToolsRequestSchema, async () => ({
   tools: [
@@ -405,11 +408,13 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
 });
 
 process.on("SIGINT", async () => {
+  stopExtensionBridge();
   closeAllBrowserCdpClients();
   await notifyTurnEnded();
   process.exit(0);
 });
 process.on("SIGTERM", async () => {
+  stopExtensionBridge();
   closeAllBrowserCdpClients();
   await notifyTurnEnded();
   process.exit(0);

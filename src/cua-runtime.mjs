@@ -18,7 +18,9 @@ import {
   listAllBrowserTabs,
   normalizeBrowserName,
   getActivePortStatus,
-  resetBrowserCdpCooldown
+  resetBrowserCdpCooldown,
+  getExtensionBridgeStatus,
+  detachAllExtensionTabs
 } from "./browser-bridge.mjs";
 
 let _clipboardLockTail = Promise.resolve();
@@ -1135,6 +1137,14 @@ export class CuaRuntime {
     return { ok: true, activePorts: getActivePortStatus() };
   }
 
+  getExtensionStatus() {
+    return getExtensionBridgeStatus();
+  }
+
+  async detachBrowserTabs() {
+    return detachAllExtensionTabs();
+  }
+
   async _withForegroundRestore(opts = {}, fn) {
     this._assertForegroundAllowed(opts.actionName || "foreground input");
     if (this._restoreDepth > 0 || opts.keepFocus === true) {
@@ -1268,13 +1278,28 @@ export class CuaRuntime {
     }
 
     const activePorts = getActivePortStatus();
+    const extStatus = getExtensionBridgeStatus();
     if (browserTabs.length > 0) {
       lines.push("", `Browser Tabs (${browserTabs.length}):`);
       for (const t of browserTabs.slice(0, 30)) {
-        lines.push(`- [${t.browser}/${t.backend}] id=${t.id} "${t.title}" (${t.url})`);
+        const grp = t.groupId >= 0 ? ` [grp=${t.groupId}]` : "";
+        lines.push(`- [${t.browser}/${t.backend}] id=${t.id}${grp} "${t.title}" (${t.url})`);
       }
     }
-    const pendingPorts = activePorts.filter((p) => !p.connected);
+    if (extStatus.connectedBrowsers.length > 0) {
+      lines.push(
+        "",
+        `Extension Bridge: connected on 127.0.0.1:${extStatus.port} (${extStatus.connectedBrowsers.map((b) => b.browser).join(", ")}) — zero-prompt, tab-grouped background control active.`
+      );
+    } else if (extStatus.enabled && extStatus.listening) {
+      lines.push(
+        "",
+        `Extension Bridge: listening on 127.0.0.1:${extStatus.port} (no browser extension connected yet; token file: ${extStatus.tokenFile}).`
+      );
+    }
+    const pendingPorts = activePorts.filter(
+      (p) => !p.connected && !extStatus.connectedBrowsers.some((b) => b.browser === p.browser)
+    );
     if (pendingPorts.length > 0) {
       lines.push(
         "",
@@ -1288,6 +1313,7 @@ export class CuaRuntime {
     return {
       ...st,
       mode: this.getMode(),
+      extensionBridge: extStatus,
       activePorts,
       browserTabs
     };

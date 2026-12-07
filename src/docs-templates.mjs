@@ -30,6 +30,7 @@ All variables declared with \`let\` / \`const\` / \`var\` persist across \`js\` 
 - \`await cua.open(urlOrPath, { activate: false })\`, \`await cua.launchApp(name, { activate: false })\`, \`await cua.quitApp(name)\`
 - \`cua.getMode()\` / \`cua.setMode({ background: "strict" | "auto" | "foreground", allowForeground: true | false, restoreFocus: true, restoreCursor: true })\` — Default mode is **strict background**. When \`allowForeground: false\` (via \`CUA_REPL_ALLOW_FOREGROUND=0\`), all window-raising calls fail with \`ERR_FOREGROUND_BLOCKED\`.
 - \`await cua.withForeground(async () => { ... }, { restoreFocus: true, restoreCursor: true })\` — Run a multi-step foreground fallback batch and restore the user's previous active window & cursor once at the end (blocked when \`allowForeground: false\`).
+- \`cua.getExtensionStatus()\` / \`await cua.detachBrowserTabs()\` — Inspect the localhost Chromium extension bridge status (port, token file, connected browsers) or detach all active debugger sessions.
 - \`cua.resetBrowserCdp()\` — Clear DevToolsActivePort cooldown to retry connecting persistent browser CDP.
 - \`await cua.sleep(ms)\` — Cancel-aware sleep (aborts immediately if user presses Esc).
 - \`await cua.requestTakeover(reason)\` — Pause & hand control back to the user (for login, 2FA, CAPTCHA, or sensitive approval).
@@ -81,13 +82,14 @@ export const DOC_BROWSER = `
 Use the \`cua\` browser surface when coordinating native ${OS_LABEL} apps and browser tabs inside a single script.
 
 ## Browser Handle (\`browser\`)
-- Supports **legacy HTTP CDP** (\`--remote-debugging-port=9222\`) AND **Chrome/Edge/Brave \`DevToolsActivePort\`** (\`chrome://inspect/#remote-debugging\`, persistent single WebSocket with concurrent multi-tab \`flatten\` sessions).
-- \`await browser.listTabs({ backend, forceRetry })\` — List open tabs (id, title, url, backend).
-- \`await browser.createTab(url, { activate: false, background: true })\` — Open a new background tab without raising the browser window or switching the user's active tab.
+- **Backend priority**: 1) **Computer Use REPL Bridge extension** (\`"extension"\`, zero prompt, preserves all existing logins, auto tab grouping into \`CUA\`, works across Chrome/Edge/Brave/Arc/Whale/Vivaldi/Opera), 2) legacy HTTP CDP (\`--remote-debugging-port=9222/9223\`), 3) \`DevToolsActivePort\` (\`chrome://inspect/#remote-debugging\`), 4) macOS AppleScript / Windows window fallback.
+- \`await browser.listTabs({ backend, forceRetry })\` — List open tabs (id, title, url, backend, groupId).
+- \`await browser.createTab(url, { activate: false, background: true, group: true })\` — Open a new background tab (auto-grouped into \`CUA\` when using the extension) without raising the browser window or switching the user's active tab.
 - \`await browser.getTab({ url } | tabId, { backend, forceRetry })\` — Attach to a tab.
 
-## Tab Handle (\`tab\`) — Zero-Focus Background Input (CDP)
-- Properties: \`tab.id\`, \`tab.browser\`, \`tab.url\`, \`tab.title\`, \`tab.backend\` (\`"cdp"\`, \`"applescript"\`, or \`"window"\`)
+## Tab Handle (\`tab\`) — Zero-Focus Background Input (\`"extension"\` / \`"cdp"\`)
+- Properties: \`tab.id\`, \`tab.browser\`, \`tab.url\`, \`tab.title\`, \`tab.backend\` (\`"extension"\`, \`"cdp"\`, \`"applescript"\`, or \`"window"\`), \`tab.groupId\`
+- \`await tab.detach()\` / \`await tab.group()\` — Detach Chrome debugger (hides indicator bar) or move tab into the \`CUA\` tab group (extension backend).
 - \`await tab.click(cssSelectorOrViewportXY, { button, count, modifiers })\` — Zero-focus click via CDP \`Input.dispatchMouseEvent\` (works on **cross-origin iframes** without raising the window or moving the mouse cursor!).
 - \`await tab.doubleClick(target, opts)\` / \`await tab.rightClick(target, opts)\` / \`await tab.move(x, y)\`
 - \`await tab.type(text, { selector, clear: false, submit: false, newlineShift: false })\` — Zero-focus Unicode typing via CDP \`Input.insertText\` (**never touches OS clipboard** or window focus).

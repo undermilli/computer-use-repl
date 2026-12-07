@@ -33,7 +33,7 @@ Designed for Antigravity (local desktop App, CLI, and IDE) and also usable with 
 - **Multilingual Built-in OCR**: Uses Apple `VNRecognizeTextRequest` on macOS and WinRT `Windows.Media.Ocr.OcrEngine` on Windows (`en-US`, `ko-KR`, configurable) to extract text and screen coordinates for canvas/custom UIs.
 - **Agent Cursor Overlay (Z-Order Sandwiched) & `Esc` Emergency Cancel**: The top status pill (`MacCuaGuardian.app` on macOS, `WinCuaGuardian.exe` on Windows) listens for `Esc` **only** while an active turn is running and auto-cleans via `turn_ended` and the `Stop` hook. The click-through agent cursor is placed **directly above the target window (behind the user's active window)** — hidden when the target is minimized or on another Space, and auto-hidden after 2.5s of cursor idle (set `CUA_REPL_NO_CURSOR=1` to hide the cursor while keeping the banner & `Esc` cancel).
 - **Zero `npm install`, Zero Heavy SDK Friction**: Ships a single bundled ESM server (`scripts/cua-repl-server.mjs`) and compiles native binaries automatically on first run into your writable plugin data directory (`swiftc` on macOS; built-in Windows .NET Framework `csc.exe` or `dotnet` on Windows — no Visual Studio or Windows SDK required).
-- **Zero-Focus Browser Coordination (CDP + `DevToolsActivePort`)**: Supports Chrome/Edge/Brave via both `--remote-debugging-port=9222` and modern `chrome://inspect/#remote-debugging` (`DevToolsActivePort`, single persistent WebSocket with concurrent multi-tab sessions). Provides `tab.click` (including cross-origin iframes), `tab.type` (clipboard-free `Input.insertText`), `tab.scroll`, `tab.press`, `tab.eval`, and `tab.screenshot` without ever raising the browser window, plus macOS AppleScript and Windows window-level fallbacks.
+- **Zero-Focus Browser Coordination (Tab-Group Extension + CDP)**: Ships a companion MV3 Chromium extension (`extension/`, compatible with Chrome, Edge, Brave, Arc, Whale, Vivaldi, and Opera on macOS & Windows) that connects over an authenticated localhost WebSocket (`127.0.0.1:19222`), keeps **all existing logins** with **zero remote-debugging approval popups**, automatically organizes agent tabs into a labeled tab group (`CUA`), and exposes `tab.click` (including cross-origin iframes), `tab.type` (clipboard-free `Input.insertText`), `tab.scroll`, `tab.press`, `tab.eval`, and `tab.screenshot` with concurrent multi-tab support. Also supports `--remote-debugging-port=9222/9223`, `DevToolsActivePort`, macOS AppleScript (including Safari), and Windows window-level fallbacks.
 - **Hard Foreground Lock & Parallel Sessions**: Set `CUA_REPL_ALLOW_FOREGROUND=0` (or `cua.setMode({ allowForeground: false })`) to block any window-raising call with `ERR_FOREGROUND_BLOCKED` (with `PreToolUse` approval gating on re-enabling). Supports isolated `AsyncLocalStorage` output buffers, optional per-agent `sessionId` REPL contexts, serialized clipboard locks for `paste()`, and self-activation restore guards when an app raises itself on background PID clicks.
 
 ---
@@ -81,6 +81,16 @@ Register `scripts/run-mcp.mjs` as a cross-platform `stdio` MCP server:
   }
 }
 ```
+
+### Optional: Companion Browser Extension (Chrome / Edge / Brave / Arc / Whale)
+
+For unattended, zero-prompt background tab control **using your existing browser logins** with automatic tab grouping (`CUA`):
+
+1. Open `chrome://extensions` (or `edge://extensions`, `brave://extensions`, etc.) and enable **Developer mode**.
+2. Click **Load unpacked** and select the `extension/` folder inside this plugin.
+3. Click the **Computer Use REPL Bridge** toolbar icon, paste the 64-character token from `extension-token.txt` in your plugin data directory (default `~/.computer-use-repl/extension-token.txt` or `PLUGIN_DATA/extension-token.txt`, auto-created on first server run with `0600` permissions), and click **Save & Connect**.
+
+Set `CUA_REPL_EXT_PORT` (default `19222`, or `0` to disable the localhost bridge) and `CUA_REPL_CDP_ACTIVE_PORT=0` to suppress Chrome's `chrome://inspect/#remote-debugging` prompt.
 
 ---
 
@@ -144,6 +154,7 @@ computer-use-repl/
 ├── hooks.json                 # Cross-platform Stop & PreToolUse lifecycle hooks
 ├── skills/computer-use-repl/  # On-demand agent skill instructions & safety guardrails
 ├── scripts/                   # Cross-platform launchers, auto-builders & bundled MCP server
+├── extension/                 # Companion MV3 Chromium extension (tab groups + chrome.debugger bridge)
 ├── src/                       # Readable ESM source for the JS REPL & MCP server
 └── native/
     ├── macos/                 # Swift native helper & AppKit Guardian overlay
@@ -168,6 +179,7 @@ agy plugin validate --strict .
 
 ## Links
 
+- [Privacy Policy](./PRIVACY.md)
 - [Security & Privacy Policy](./SECURITY.md)
 - [Issues & Support](https://github.com/undermilli/computer-use-repl/issues)
 - [MIT License](./LICENSE)

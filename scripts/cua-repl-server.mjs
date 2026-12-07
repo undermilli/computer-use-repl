@@ -3259,8 +3259,8 @@ var require_utils = __commonJS({
       }
       return ind;
     }
-    function removeDotSegments(path4) {
-      let input = path4;
+    function removeDotSegments(path5) {
+      let input = path5;
       const output = [];
       let nextSlash = -1;
       let len = 0;
@@ -3334,11 +3334,11 @@ var require_utils = __commonJS({
       }
       return output.join("");
     }
-    function removeDotSegmentsRelative(path4) {
-      if (path4 === "" || path4[0] === "/") {
-        return removeDotSegments(path4);
+    function removeDotSegmentsRelative(path5) {
+      if (path5 === "" || path5[0] === "/") {
+        return removeDotSegments(path5);
       }
-      const segments = path4.split("/");
+      const segments = path5.split("/");
       const last = segments.length - 1;
       const output = [];
       let trailingDirectory = false;
@@ -3701,8 +3701,8 @@ var require_schemes = __commonJS({
       }
       if (wsComponent.resourceName) {
         const queryIndex = wsComponent.resourceName.indexOf("?");
-        const path4 = queryIndex === -1 ? wsComponent.resourceName : wsComponent.resourceName.slice(0, queryIndex);
-        wsComponent.path = path4 && path4 !== "/" ? path4 : void 0;
+        const path5 = queryIndex === -1 ? wsComponent.resourceName : wsComponent.resourceName.slice(0, queryIndex);
+        wsComponent.path = path5 && path5 !== "/" ? path5 : void 0;
         wsComponent.query = queryIndex === -1 ? void 0 : wsComponent.resourceName.slice(queryIndex + 1);
         wsComponent.resourceName = void 0;
       }
@@ -3761,7 +3761,7 @@ var require_schemes = __commonJS({
       urnComponent.nss = (uuidComponent.uuid || "").toLowerCase();
       return urnComponent;
     }
-    var http = (
+    var http2 = (
       /** @type {SchemeHandler} */
       {
         scheme: "http",
@@ -3774,7 +3774,7 @@ var require_schemes = __commonJS({
       /** @type {SchemeHandler} */
       {
         scheme: "https",
-        domainHost: http.domainHost,
+        domainHost: http2.domainHost,
         parse: httpParse,
         serialize: httpSerialize
       }
@@ -3818,7 +3818,7 @@ var require_schemes = __commonJS({
     var SCHEMES = (
       /** @type {Record<SchemeName, SchemeHandler>} */
       {
-        http,
+        http: http2,
         https,
         ws,
         wss,
@@ -7239,12 +7239,12 @@ var require_dist = __commonJS({
         throw new Error(`Unknown format "${name}"`);
       return f;
     };
-    function addFormats(ajv, list, fs5, exportName) {
+    function addFormats(ajv, list, fs6, exportName) {
       var _a3;
       var _b;
       (_a3 = (_b = ajv.opts.code).formats) !== null && _a3 !== void 0 ? _a3 : _b.formats = (0, codegen_1._)`require("ajv-formats/dist/formats").${exportName}`;
       for (const f of list)
-        ajv.addFormat(f, fs5[f]);
+        ajv.addFormat(f, fs6[f]);
     }
     module.exports = exports = formatsPlugin;
     Object.defineProperty(exports, "__esModule", { value: true });
@@ -7254,7 +7254,7 @@ var require_dist = __commonJS({
 
 // index.mjs
 import vm from "node:vm";
-import fs4 from "node:fs";
+import fs5 from "node:fs";
 import util from "node:util";
 import { AsyncLocalStorage } from "node:async_hooks";
 
@@ -13222,10 +13222,10 @@ function mergeDefs(...defs) {
 function cloneDef(schema) {
   return mergeDefs(schema._zod.def);
 }
-function getElementAtPath(obj, path4) {
-  if (!path4)
+function getElementAtPath(obj, path5) {
+  if (!path5)
     return obj;
-  return path4.reduce((acc, key) => acc?.[key], obj);
+  return path5.reduce((acc, key) => acc?.[key], obj);
 }
 function promiseAllObject(promisesObj) {
   const keys = Object.keys(promisesObj);
@@ -13565,11 +13565,11 @@ function explicitlyAborted(x, startIndex = 0) {
   }
   return false;
 }
-function prefixIssues(path4, issues) {
+function prefixIssues(path5, issues) {
   return issues.map((iss) => {
     var _a3;
     (_a3 = iss).path ?? (_a3.path = []);
-    iss.path.unshift(path4);
+    iss.path.unshift(path5);
     return iss;
   });
 }
@@ -14027,16 +14027,16 @@ function flattenError(error2, mapper = (issue2) => issue2.message) {
 }
 function formatError(error2, mapper = (issue2) => issue2.message) {
   const fieldErrors = { _errors: [] };
-  const processError = (error3, path4 = []) => {
+  const processError = (error3, path5 = []) => {
     for (const issue2 of error3.issues) {
       if (issue2.code === "invalid_union" && issue2.errors.length) {
-        issue2.errors.map((issues) => processError({ issues }, [...path4, ...issue2.path]));
+        issue2.errors.map((issues) => processError({ issues }, [...path5, ...issue2.path]));
       } else if (issue2.code === "invalid_key") {
-        processError({ issues: issue2.issues }, [...path4, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path5, ...issue2.path]);
       } else if (issue2.code === "invalid_element") {
-        processError({ issues: issue2.issues }, [...path4, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path5, ...issue2.path]);
       } else {
-        const fullpath = [...path4, ...issue2.path];
+        const fullpath = [...path5, ...issue2.path];
         if (fullpath.length === 0) {
           fieldErrors._errors.push(mapper(issue2));
         } else {
@@ -22048,8 +22048,8 @@ var AjvJsonSchemaValidator = class {
 
 // node_modules/@modelcontextprotocol/sdk/dist/esm/experimental/tasks/server.js
 var ExperimentalServerTasks = class {
-  constructor(_server) {
-    this._server = _server;
+  constructor(_server2) {
+    this._server = _server2;
   }
   /**
    * Sends a request and returns an AsyncGenerator that yields response messages.
@@ -22774,8 +22774,8 @@ var StdioServerTransport = class {
 
 // cua-runtime.mjs
 import { spawn as spawn3 } from "node:child_process";
-import fs3 from "node:fs";
-import path3 from "node:path";
+import fs4 from "node:fs";
+import path4 from "node:path";
 import { types as utilTypes } from "node:util";
 
 // guardian-client.mjs
@@ -22965,6 +22965,7 @@ All variables declared with \`let\` / \`const\` / \`var\` persist across \`js\` 
 - \`await cua.open(urlOrPath, { activate: false })\`, \`await cua.launchApp(name, { activate: false })\`, \`await cua.quitApp(name)\`
 - \`cua.getMode()\` / \`cua.setMode({ background: "strict" | "auto" | "foreground", allowForeground: true | false, restoreFocus: true, restoreCursor: true })\` \u2014 Default mode is **strict background**. When \`allowForeground: false\` (via \`CUA_REPL_ALLOW_FOREGROUND=0\`), all window-raising calls fail with \`ERR_FOREGROUND_BLOCKED\`.
 - \`await cua.withForeground(async () => { ... }, { restoreFocus: true, restoreCursor: true })\` \u2014 Run a multi-step foreground fallback batch and restore the user's previous active window & cursor once at the end (blocked when \`allowForeground: false\`).
+- \`cua.getExtensionStatus()\` / \`await cua.detachBrowserTabs()\` \u2014 Inspect the localhost Chromium extension bridge status (port, token file, connected browsers) or detach all active debugger sessions.
 - \`cua.resetBrowserCdp()\` \u2014 Clear DevToolsActivePort cooldown to retry connecting persistent browser CDP.
 - \`await cua.sleep(ms)\` \u2014 Cancel-aware sleep (aborts immediately if user presses Esc).
 - \`await cua.requestTakeover(reason)\` \u2014 Pause & hand control back to the user (for login, 2FA, CAPTCHA, or sensitive approval).
@@ -23014,13 +23015,14 @@ var DOC_BROWSER = `
 Use the \`cua\` browser surface when coordinating native ${OS_LABEL} apps and browser tabs inside a single script.
 
 ## Browser Handle (\`browser\`)
-- Supports **legacy HTTP CDP** (\`--remote-debugging-port=9222\`) AND **Chrome/Edge/Brave \`DevToolsActivePort\`** (\`chrome://inspect/#remote-debugging\`, persistent single WebSocket with concurrent multi-tab \`flatten\` sessions).
-- \`await browser.listTabs({ backend, forceRetry })\` \u2014 List open tabs (id, title, url, backend).
-- \`await browser.createTab(url, { activate: false, background: true })\` \u2014 Open a new background tab without raising the browser window or switching the user's active tab.
+- **Backend priority**: 1) **Computer Use REPL Bridge extension** (\`"extension"\`, zero prompt, preserves all existing logins, auto tab grouping into \`CUA\`, works across Chrome/Edge/Brave/Arc/Whale/Vivaldi/Opera), 2) legacy HTTP CDP (\`--remote-debugging-port=9222/9223\`), 3) \`DevToolsActivePort\` (\`chrome://inspect/#remote-debugging\`), 4) macOS AppleScript / Windows window fallback.
+- \`await browser.listTabs({ backend, forceRetry })\` \u2014 List open tabs (id, title, url, backend, groupId).
+- \`await browser.createTab(url, { activate: false, background: true, group: true })\` \u2014 Open a new background tab (auto-grouped into \`CUA\` when using the extension) without raising the browser window or switching the user's active tab.
 - \`await browser.getTab({ url } | tabId, { backend, forceRetry })\` \u2014 Attach to a tab.
 
-## Tab Handle (\`tab\`) \u2014 Zero-Focus Background Input (CDP)
-- Properties: \`tab.id\`, \`tab.browser\`, \`tab.url\`, \`tab.title\`, \`tab.backend\` (\`"cdp"\`, \`"applescript"\`, or \`"window"\`)
+## Tab Handle (\`tab\`) \u2014 Zero-Focus Background Input (\`"extension"\` / \`"cdp"\`)
+- Properties: \`tab.id\`, \`tab.browser\`, \`tab.url\`, \`tab.title\`, \`tab.backend\` (\`"extension"\`, \`"cdp"\`, \`"applescript"\`, or \`"window"\`), \`tab.groupId\`
+- \`await tab.detach()\` / \`await tab.group()\` \u2014 Detach Chrome debugger (hides indicator bar) or move tab into the \`CUA\` tab group (extension backend).
 - \`await tab.click(cssSelectorOrViewportXY, { button, count, modifiers })\` \u2014 Zero-focus click via CDP \`Input.dispatchMouseEvent\` (works on **cross-origin iframes** without raising the window or moving the mouse cursor!).
 - \`await tab.doubleClick(target, opts)\` / \`await tab.rightClick(target, opts)\` / \`await tab.move(x, y)\`
 - \`await tab.type(text, { selector, clear: false, submit: false, newlineShift: false })\` \u2014 Zero-focus Unicode typing via CDP \`Input.insertText\` (**never touches OS clipboard** or window focus).
@@ -23037,10 +23039,412 @@ var DOC_FULL = [DOC_STATE, "", DOC_APP, "", DOC_BROWSER].join("\n");
 
 // browser-bridge.mjs
 import { execFile, spawn as spawn2 } from "node:child_process";
-import fs2 from "node:fs";
+import fs3 from "node:fs";
 import os2 from "node:os";
-import path2 from "node:path";
+import path3 from "node:path";
 import { promisify } from "node:util";
+
+// extension-bridge.mjs
+import http from "node:http";
+import crypto from "node:crypto";
+import fs2 from "node:fs";
+import path2 from "node:path";
+var WS_MAGIC = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
+var MAX_FRAME_BYTES = 32 * 1024 * 1024;
+var DEFAULT_PORT = 19222;
+var AUTH_TIMEOUT_MS = 4e3;
+var KEEPALIVE_MS = 2e4;
+var EXTENSION_TOKEN_PATH = path2.join(STATE_DIR, "extension-token.txt");
+function encodeWsFrame(opcode, payloadBuf) {
+  const len = payloadBuf.length;
+  let header;
+  if (len < 126) {
+    header = Buffer.alloc(2);
+    header[0] = 128 | opcode & 15;
+    header[1] = len;
+  } else if (len < 65536) {
+    header = Buffer.alloc(4);
+    header[0] = 128 | opcode & 15;
+    header[1] = 126;
+    header.writeUInt16BE(len, 2);
+  } else {
+    header = Buffer.alloc(10);
+    header[0] = 128 | opcode & 15;
+    header[1] = 127;
+    header.writeBigUInt64BE(BigInt(len), 2);
+  }
+  return Buffer.concat([header, payloadBuf]);
+}
+function encodeWsText(str) {
+  return encodeWsFrame(1, Buffer.from(str, "utf8"));
+}
+function encodeWsClose(code = 1e3, reason = "") {
+  const rBuf = Buffer.from(reason, "utf8").subarray(0, 120);
+  const body = Buffer.alloc(2 + rBuf.length);
+  body.writeUInt16BE(code, 0);
+  rBuf.copy(body, 2);
+  return encodeWsFrame(8, body);
+}
+function isAllowedOrigin(origin) {
+  if (!origin) return true;
+  const o = String(origin).trim().toLowerCase();
+  return o.startsWith("chrome-extension://") || o.startsWith("extension://") || o.startsWith("moz-extension://");
+}
+function timingSafeTokenMatch(expected, actual) {
+  const a = Buffer.from(String(expected || ""), "utf8");
+  const b = Buffer.from(String(actual || ""), "utf8");
+  if (a.length === 0 || a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
+}
+function ensureExtensionToken() {
+  const envToken = (process.env.CUA_REPL_EXT_TOKEN || process.env.AGY_CUA_EXT_TOKEN || "").trim();
+  if (envToken) return envToken;
+  ensureStateDir();
+  try {
+    if (fs2.existsSync(EXTENSION_TOKEN_PATH)) {
+      const existing = fs2.readFileSync(EXTENSION_TOKEN_PATH, "utf8").trim();
+      if (existing.length >= 16) return existing;
+    }
+  } catch {
+  }
+  const fresh = crypto.randomBytes(32).toString("hex");
+  fs2.writeFileSync(EXTENSION_TOKEN_PATH, fresh + "\n", { mode: 384 });
+  try {
+    fs2.chmodSync(EXTENSION_TOKEN_PATH, 384);
+  } catch {
+  }
+  return fresh;
+}
+var ExtensionClient = class {
+  constructor(id, socket, expectedToken, onAuthenticated, onClosed) {
+    this.id = id;
+    this.socket = socket;
+    this.browser = "chrome";
+    this.version = "";
+    this.extensionId = "";
+    this.authenticated = false;
+    this.connectedAt = Date.now();
+    this.lastSeenAt = Date.now();
+    this._expectedToken = expectedToken;
+    this._onAuthenticated = onAuthenticated;
+    this._onClosed = onClosed;
+    this._buf = Buffer.alloc(0);
+    this._fragOpcode = 0;
+    this._fragChunks = [];
+    this._fragBytes = 0;
+    this._nextRpcId = 1;
+    this._pending = /* @__PURE__ */ new Map();
+    this._closed = false;
+    this._authTimer = setTimeout(() => {
+      if (!this.authenticated) {
+        this.close(4001, "Authentication timeout");
+      }
+    }, AUTH_TIMEOUT_MS);
+    this._pingTimer = setInterval(() => {
+      if (this.authenticated && !this._closed) {
+        this._sendJson({ type: "ping", ts: Date.now() });
+      }
+    }, KEEPALIVE_MS);
+    if (typeof this._pingTimer.unref === "function") this._pingTimer.unref();
+    socket.on("data", (chunk) => this._onData(chunk));
+    socket.on("error", () => this._cleanup("Extension WebSocket error"));
+    socket.on("close", () => this._cleanup("Extension WebSocket closed"));
+  }
+  _sendJson(obj) {
+    if (this._closed || this.socket.destroyed) return false;
+    try {
+      this.socket.write(encodeWsText(JSON.stringify(obj)));
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  close(code = 1e3, reason = "") {
+    if (this._closed) return;
+    try {
+      if (!this.socket.destroyed) {
+        this.socket.write(encodeWsClose(code, reason));
+        this.socket.end();
+      }
+    } catch {
+    }
+    this._cleanup(reason || "Closed");
+  }
+  _cleanup(reason) {
+    if (this._closed) return;
+    this._closed = true;
+    clearTimeout(this._authTimer);
+    clearInterval(this._pingTimer);
+    for (const p of this._pending.values()) {
+      clearTimeout(p.timer);
+      p.reject(new Error(reason));
+    }
+    this._pending.clear();
+    this._onClosed(this);
+  }
+  _onData(chunk) {
+    this._buf = Buffer.concat([this._buf, chunk]);
+    while (this._buf.length >= 2) {
+      const b0 = this._buf[0];
+      const b1 = this._buf[1];
+      const fin = (b0 & 128) !== 0;
+      const opcode = b0 & 15;
+      const masked = (b1 & 128) !== 0;
+      let len = b1 & 127;
+      let offset2 = 2;
+      if (len === 126) {
+        if (this._buf.length < 4) return;
+        len = this._buf.readUInt16BE(2);
+        offset2 = 4;
+      } else if (len === 127) {
+        if (this._buf.length < 10) return;
+        const big = this._buf.readBigUInt64BE(2);
+        if (big > BigInt(MAX_FRAME_BYTES)) {
+          this.close(1009, "Message too big");
+          return;
+        }
+        len = Number(big);
+        offset2 = 10;
+      }
+      if (len > MAX_FRAME_BYTES) {
+        this.close(1009, "Message too big");
+        return;
+      }
+      if (!masked) {
+        this.close(1002, "Client frames must be masked");
+        return;
+      }
+      const frameSize = offset2 + 4 + len;
+      if (this._buf.length < frameSize) return;
+      const mask = this._buf.subarray(offset2, offset2 + 4);
+      const raw = this._buf.subarray(offset2 + 4, frameSize);
+      const payload = Buffer.alloc(len);
+      for (let i = 0; i < len; i++) {
+        payload[i] = raw[i] ^ mask[i & 3];
+      }
+      this._buf = this._buf.subarray(frameSize);
+      if (opcode === 8) {
+        this.close(1e3, "Peer closed");
+        return;
+      }
+      if (opcode === 9) {
+        try {
+          this.socket.write(encodeWsFrame(10, payload));
+        } catch {
+        }
+        continue;
+      }
+      if (opcode === 10) {
+        this.lastSeenAt = Date.now();
+        continue;
+      }
+      if (opcode === 1 || opcode === 2) {
+        if (fin) {
+          if (opcode === 1) this._handleText(payload.toString("utf8"));
+        } else {
+          this._fragOpcode = opcode;
+          this._fragChunks = [payload];
+          this._fragBytes = payload.length;
+        }
+      } else if (opcode === 0 && this._fragOpcode !== 0) {
+        this._fragBytes += payload.length;
+        if (this._fragBytes > MAX_FRAME_BYTES) {
+          this.close(1009, "Fragmented message too big");
+          return;
+        }
+        this._fragChunks.push(payload);
+        if (fin) {
+          const full = Buffer.concat(this._fragChunks);
+          const op = this._fragOpcode;
+          this._fragOpcode = 0;
+          this._fragChunks = [];
+          this._fragBytes = 0;
+          if (op === 1) this._handleText(full.toString("utf8"));
+        }
+      }
+    }
+  }
+  _handleText(raw) {
+    this.lastSeenAt = Date.now();
+    let msg;
+    try {
+      msg = JSON.parse(raw);
+    } catch {
+      return;
+    }
+    if (!this.authenticated) {
+      if (msg?.type === "hello" && timingSafeTokenMatch(this._expectedToken, msg.token)) {
+        this.authenticated = true;
+        clearTimeout(this._authTimer);
+        this.browser = String(msg.browser || "chrome").toLowerCase();
+        this.version = String(msg.version || "");
+        this.extensionId = String(msg.extensionId || "");
+        this._sendJson({ type: "welcome", ts: Date.now() });
+        this._onAuthenticated(this);
+      } else {
+        this._sendJson({ type: "auth_error", error: "Invalid bridge token" });
+        this.close(4001, "Invalid bridge token");
+      }
+      return;
+    }
+    if (msg?.type === "pong") {
+      return;
+    }
+    if (msg?.id !== void 0 && this._pending.has(msg.id)) {
+      const p = this._pending.get(msg.id);
+      this._pending.delete(msg.id);
+      clearTimeout(p.timer);
+      if (msg.error) {
+        const err = new Error(msg.error.message || String(msg.error));
+        if (msg.error.code) err.code = msg.error.code;
+        p.reject(err);
+      } else {
+        p.resolve(msg.result);
+      }
+    }
+  }
+  sendRpc(method, params = {}, timeoutMs = 2e4) {
+    if (!this.authenticated || this._closed) {
+      return Promise.reject(new Error("Browser extension bridge is not connected."));
+    }
+    const id = this._nextRpcId++;
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this._pending.delete(id);
+        reject(new Error(`Extension RPC timeout calling ${method}`));
+      }, timeoutMs);
+      this._pending.set(id, { resolve, reject, timer });
+      if (!this._sendJson({ id, method, params })) {
+        clearTimeout(timer);
+        this._pending.delete(id);
+        reject(new Error("Failed to send message to browser extension."));
+      }
+    });
+  }
+};
+var _server = null;
+var _listeningPort = null;
+var _configuredPort = DEFAULT_PORT;
+var _token = "";
+var _lastBindError = "";
+var _nextClientId = 1;
+var _clients = /* @__PURE__ */ new Map();
+function resolveConfiguredPort() {
+  const raw = process.env.CUA_REPL_EXT_PORT ?? process.env.AGY_CUA_EXT_PORT;
+  if (raw === void 0 || raw === "") return DEFAULT_PORT;
+  const n = Number(raw);
+  if (!Number.isInteger(n) || n < 0 || n > 65535) return DEFAULT_PORT;
+  return n;
+}
+function startExtensionBridge() {
+  if (_server) return getExtensionBridgeStatus();
+  _configuredPort = resolveConfiguredPort();
+  if (_configuredPort === 0) {
+    return getExtensionBridgeStatus();
+  }
+  _token = ensureExtensionToken();
+  _lastBindError = "";
+  const srv = http.createServer((_req, res) => {
+    res.writeHead(426, { "Content-Type": "text/plain" });
+    res.end("Upgrade Required (Computer Use REPL Extension Bridge)");
+  });
+  srv.on("upgrade", (req, socket) => {
+    const origin = req.headers.origin || "";
+    if (!isAllowedOrigin(origin)) {
+      socket.write("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n");
+      socket.destroy();
+      return;
+    }
+    const key = req.headers["sec-websocket-key"];
+    if (!key || typeof key !== "string") {
+      socket.write("HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n");
+      socket.destroy();
+      return;
+    }
+    const accept = crypto.createHash("sha1").update(key + WS_MAGIC).digest("base64");
+    socket.write(
+      `HTTP/1.1 101 Switching Protocols\r
+Upgrade: websocket\r
+Connection: Upgrade\r
+Sec-WebSocket-Accept: ${accept}\r
+\r
+`
+    );
+    const cid = _nextClientId++;
+    const client = new ExtensionClient(
+      cid,
+      socket,
+      _token,
+      (authed) => {
+        if (authed.extensionId) {
+          for (const other of _clients.values()) {
+            if (other.id !== authed.id && other.extensionId === authed.extensionId && other.browser === authed.browser) {
+              other.close(1e3, "Replaced by newer connection");
+            }
+          }
+        }
+        _clients.set(authed.id, authed);
+      },
+      (closed) => {
+        _clients.delete(closed.id);
+      }
+    );
+    _clients.set(cid, client);
+  });
+  srv.on("error", (err) => {
+    _lastBindError = err?.message || String(err);
+    _listeningPort = null;
+    if (_server === srv) _server = null;
+  });
+  srv.listen(_configuredPort, "127.0.0.1", () => {
+    const addr = srv.address();
+    _listeningPort = typeof addr === "object" && addr ? addr.port : _configuredPort;
+  });
+  if (typeof srv.unref === "function") srv.unref();
+  _server = srv;
+  return getExtensionBridgeStatus();
+}
+function stopExtensionBridge() {
+  for (const c of _clients.values()) {
+    c.close(1001, "Server shutting down");
+  }
+  _clients.clear();
+  if (_server) {
+    try {
+      _server.close();
+    } catch {
+    }
+    _server = null;
+  }
+  _listeningPort = null;
+}
+function getConnectedExtensionClients(preferredBrowser = null) {
+  const authed = [..._clients.values()].filter((c) => c.authenticated && !c._closed);
+  if (!preferredBrowser) return authed;
+  const want = String(preferredBrowser).toLowerCase();
+  const exact = authed.filter((c) => c.browser === want);
+  if (exact.length > 0) return exact;
+  return want === "chrome" ? authed : [];
+}
+function getExtensionBridgeStatus() {
+  const authed = [..._clients.values()].filter((c) => c.authenticated && !c._closed);
+  return {
+    enabled: _configuredPort > 0,
+    listening: Boolean(_listeningPort),
+    port: _listeningPort || _configuredPort,
+    tokenFile: EXTENSION_TOKEN_PATH,
+    bindError: _lastBindError || null,
+    connectedBrowsers: authed.map((c) => ({
+      browser: c.browser,
+      version: c.version,
+      extensionId: c.extensionId,
+      connectedAt: new Date(c.connectedAt).toISOString(),
+      lastSeenAt: new Date(c.lastSeenAt).toISOString()
+    }))
+  };
+}
+
+// browser-bridge.mjs
 var execFileAsync = promisify(execFile);
 var IS_WINDOWS3 = process.platform === "win32";
 var IS_MACOS2 = process.platform === "darwin";
@@ -23053,6 +23457,9 @@ var BROWSER_APP_NAMES = {
   arc: "Arc",
   brave: "Brave Browser",
   "brave browser": "Brave Browser",
+  whale: "Whale",
+  vivaldi: "Vivaldi",
+  opera: "Opera",
   chromium: "Chromium"
 };
 var WINDOWS_BROWSER_PROCESS_MAP = {
@@ -23102,6 +23509,9 @@ function normalizeBrowserName(name = "chrome") {
   if (key.includes("edge") || key.includes("msedge")) return "edge";
   if (key.includes("arc")) return "arc";
   if (key.includes("brave")) return "brave";
+  if (key.includes("whale")) return "whale";
+  if (key.includes("vivaldi")) return "vivaldi";
+  if (key.includes("opera") || key.includes("opr")) return "opera";
   if (key.includes("chromium")) return "chromium";
   return "chrome";
 }
@@ -23126,8 +23536,8 @@ function isActivePortEnabled() {
   return !["0", "false", "no", "off"].includes(String(raw).trim().toLowerCase());
 }
 function activePortConnectTimeoutMs() {
-  const raw = Number(process.env.CUA_REPL_CDP_CONNECT_TIMEOUT_MS || process.env.AGY_CUA_CDP_CONNECT_TIMEOUT_MS || 12e3);
-  return Number.isFinite(raw) && raw >= 200 ? raw : 12e3;
+  const raw = Number(process.env.CUA_REPL_CDP_CONNECT_TIMEOUT_MS || process.env.AGY_CUA_CDP_CONNECT_TIMEOUT_MS || 3e4);
+  return Number.isFinite(raw) && raw >= 200 ? raw : 3e4;
 }
 function candidateActivePortFiles(browserKey) {
   const explicit = process.env.CUA_REPL_CDP_ACTIVE_PORT_FILE || process.env.AGY_CUA_CDP_ACTIVE_PORT_FILE;
@@ -23140,26 +23550,26 @@ function candidateActivePortFiles(browserKey) {
     if (!browserKey || browserKey === browser) out.push({ browser, filePath });
   };
   if (IS_MACOS2) {
-    const appSupport = path2.join(home, "Library", "Application Support");
-    add("chrome", path2.join(appSupport, "Google", "Chrome", "DevToolsActivePort"));
-    add("chrome", path2.join(appSupport, "Google", "Chrome Canary", "DevToolsActivePort"));
-    add("edge", path2.join(appSupport, "Microsoft Edge", "DevToolsActivePort"));
-    add("brave", path2.join(appSupport, "BraveSoftware", "Brave-Browser", "DevToolsActivePort"));
-    add("arc", path2.join(appSupport, "Arc", "User Data", "DevToolsActivePort"));
-    add("chromium", path2.join(appSupport, "Chromium", "DevToolsActivePort"));
+    const appSupport = path3.join(home, "Library", "Application Support");
+    add("chrome", path3.join(appSupport, "Google", "Chrome", "DevToolsActivePort"));
+    add("chrome", path3.join(appSupport, "Google", "Chrome Canary", "DevToolsActivePort"));
+    add("edge", path3.join(appSupport, "Microsoft Edge", "DevToolsActivePort"));
+    add("brave", path3.join(appSupport, "BraveSoftware", "Brave-Browser", "DevToolsActivePort"));
+    add("arc", path3.join(appSupport, "Arc", "User Data", "DevToolsActivePort"));
+    add("chromium", path3.join(appSupport, "Chromium", "DevToolsActivePort"));
   } else if (IS_WINDOWS3) {
-    const localAppData = process.env.LOCALAPPDATA || path2.join(home, "AppData", "Local");
-    add("chrome", path2.join(localAppData, "Google", "Chrome", "User Data", "DevToolsActivePort"));
-    add("edge", path2.join(localAppData, "Microsoft", "Edge", "User Data", "DevToolsActivePort"));
-    add("brave", path2.join(localAppData, "BraveSoftware", "Brave-Browser", "User Data", "DevToolsActivePort"));
-    add("chromium", path2.join(localAppData, "Chromium", "User Data", "DevToolsActivePort"));
+    const localAppData = process.env.LOCALAPPDATA || path3.join(home, "AppData", "Local");
+    add("chrome", path3.join(localAppData, "Google", "Chrome", "User Data", "DevToolsActivePort"));
+    add("edge", path3.join(localAppData, "Microsoft", "Edge", "User Data", "DevToolsActivePort"));
+    add("brave", path3.join(localAppData, "BraveSoftware", "Brave-Browser", "User Data", "DevToolsActivePort"));
+    add("chromium", path3.join(localAppData, "Chromium", "User Data", "DevToolsActivePort"));
   }
   return out;
 }
 function readActivePortEntry(browser, filePath) {
   try {
-    if (!fs2.existsSync(filePath)) return null;
-    const raw = fs2.readFileSync(filePath, "utf8").trim();
+    if (!fs3.existsSync(filePath)) return null;
+    const raw = fs3.readFileSync(filePath, "utf8").trim();
     const lines = raw.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
     if (lines.length < 2) return null;
     const port = Number(lines[0]);
@@ -23203,7 +23613,7 @@ function escapeAppleScriptString(str) {
 }
 var _browserCdpClients = /* @__PURE__ */ new Map();
 var _browserCdpCooldown = /* @__PURE__ */ new Map();
-var CDP_COOLDOWN_MS = 6e4;
+var CDP_COOLDOWN_MS = Number.POSITIVE_INFINITY;
 var BrowserCdpClient = class {
   constructor(entry) {
     this.browser = entry.browser;
@@ -23555,22 +23965,22 @@ function findWindowsBrowserExe(browserKey) {
   const progFiles86 = process.env["ProgramFiles(x86)"] || "C:\\Program Files (x86)";
   const candidatesByBrowser = {
     edge: [
-      path2.join(progFiles86, "Microsoft", "Edge", "Application", "msedge.exe"),
-      path2.join(progFiles, "Microsoft", "Edge", "Application", "msedge.exe")
+      path3.join(progFiles86, "Microsoft", "Edge", "Application", "msedge.exe"),
+      path3.join(progFiles, "Microsoft", "Edge", "Application", "msedge.exe")
     ],
     chrome: [
-      path2.join(progFiles, "Google", "Chrome", "Application", "chrome.exe"),
-      path2.join(progFiles86, "Google", "Chrome", "Application", "chrome.exe"),
-      path2.join(localAppData, "Google", "Chrome", "Application", "chrome.exe")
+      path3.join(progFiles, "Google", "Chrome", "Application", "chrome.exe"),
+      path3.join(progFiles86, "Google", "Chrome", "Application", "chrome.exe"),
+      path3.join(localAppData, "Google", "Chrome", "Application", "chrome.exe")
     ],
     brave: [
-      path2.join(progFiles, "BraveSoftware", "Brave-Browser", "Application", "brave.exe"),
-      path2.join(localAppData, "BraveSoftware", "Brave-Browser", "Application", "brave.exe")
+      path3.join(progFiles, "BraveSoftware", "Brave-Browser", "Application", "brave.exe"),
+      path3.join(localAppData, "BraveSoftware", "Brave-Browser", "Application", "brave.exe")
     ]
   };
   const list = candidatesByBrowser[browserKey] || candidatesByBrowser.chrome;
   for (const p of list) {
-    if (p && fs2.existsSync(p)) return p;
+    if (p && fs3.existsSync(p)) return p;
   }
   return browserKey === "edge" ? "msedge.exe" : browserKey === "brave" ? "brave.exe" : "chrome.exe";
 }
@@ -23678,25 +24088,71 @@ async function listBrowserTabsAppleScript(browserKey) {
     return [];
   }
 }
+async function listExtensionTabs(preferredBrowser = null) {
+  const clients = getConnectedExtensionClients(preferredBrowser);
+  const out = [];
+  for (const client of clients) {
+    try {
+      const res = await client.sendRpc("listTabs", {}, 5e3);
+      const bName = res?.browser || client.browser || "chrome";
+      for (const t of res?.tabs || []) {
+        out.push({
+          id: String(t.tabId ?? t.id),
+          tabId: Number(t.tabId ?? t.id),
+          browser: bName,
+          windowId: t.windowId ?? null,
+          tabIndex: (t.index ?? 0) + 1,
+          title: t.title || "",
+          url: t.url || "",
+          active: Boolean(t.active),
+          groupId: typeof t.groupId === "number" ? t.groupId : -1,
+          attachable: t.attachable !== false,
+          backend: "extension",
+          _extClient: client
+        });
+      }
+    } catch {
+    }
+  }
+  return out;
+}
+async function detachAllExtensionTabs() {
+  const clients = getConnectedExtensionClients(null);
+  let total = 0;
+  for (const client of clients) {
+    try {
+      const res = await client.sendRpc("detachAll", {}, 5e3);
+      total += Number(res?.count || 0);
+    } catch {
+    }
+  }
+  return { ok: true, detachedCount: total, browsers: clients.length };
+}
 async function listAllBrowserTabs(opts = {}) {
+  const tabs = [];
+  const coveredBrowsers = /* @__PURE__ */ new Set();
+  const extTabs = await listExtensionTabs(null);
+  for (const t of extTabs) {
+    coveredBrowsers.add(t.browser);
+    tabs.push(t);
+  }
   const endpoints = await discoverAllCdpEndpoints({
     connectActivePort: Boolean(opts.connectActivePort),
     forceRetry: Boolean(opts.forceRetry)
   });
-  const tabs = [];
-  const cdpBrowsers = /* @__PURE__ */ new Set();
   for (const ep of endpoints) {
-    cdpBrowsers.add(ep.browser);
+    if (coveredBrowsers.has(ep.browser)) continue;
+    coveredBrowsers.add(ep.browser);
     tabs.push(...ep.targets);
   }
   if (IS_MACOS2) {
-    const browsersToProbe = ["chrome", "safari", "arc", "edge", "brave"].filter((b) => !cdpBrowsers.has(b));
+    const browsersToProbe = ["chrome", "safari", "arc", "edge", "brave"].filter((b) => !coveredBrowsers.has(b));
     const results = await Promise.all(browsersToProbe.map((b) => listBrowserTabsAppleScript(b)));
     for (const list of results) tabs.push(...list);
     return tabs;
   }
   if (IS_WINDOWS3 && Array.isArray(opts.apps)) {
-    const winTabs = listWindowsBrowserFallbackFromApps(opts.apps).filter((t) => !cdpBrowsers.has(t.browser));
+    const winTabs = listWindowsBrowserFallbackFromApps(opts.apps).filter((t) => !coveredBrowsers.has(t.browser));
     tabs.push(...winTabs);
   }
   return tabs;
@@ -23720,18 +24176,25 @@ var TabHandle = class {
     this.title = meta2.title || "";
     this.windowIndex = meta2.windowIndex || 1;
     this.tabIndex = meta2.tabIndex || 1;
+    this.tabId = meta2.tabId ?? null;
+    this.groupId = typeof meta2.groupId === "number" ? meta2.groupId : -1;
     this.windowId = meta2.windowId || null;
     this.pid = meta2.pid || null;
     this.wsUrl = meta2.wsUrl || "";
     this.cdpPort = meta2.cdpPort || null;
     this.backend = meta2.backend || (IS_WINDOWS3 ? "window" : "applescript");
     this._cdpClient = meta2._cdpClient || null;
+    this._extClient = meta2._extClient || null;
     this._runtime = runtime;
   }
   _hasCdp() {
+    if (this.backend === "extension" && this._extClient) return true;
     return this.backend === "cdp" && Boolean(this._cdpClient || this.wsUrl);
   }
   async _cdp(method, params = {}, timeoutMs = 15e3) {
+    if (this.backend === "extension" && this._extClient) {
+      return this._extClient.sendRpc("cdp", { tabId: this.tabId, method, params }, timeoutMs);
+    }
     if (this._cdpClient) {
       return this._cdpClient.sendToTarget(this.id, method, params, timeoutMs);
     }
@@ -23739,6 +24202,20 @@ var TabHandle = class {
       return cdpSend(this.wsUrl, method, params, timeoutMs);
     }
     throw new Error(`CDP is not attached for tab ${this.id} (backend=${this.backend}).`);
+  }
+  async detach() {
+    if (this.backend === "extension" && this._extClient) {
+      return this._extClient.sendRpc("detachTab", { tabId: this.tabId }, 5e3);
+    }
+    return { ok: true, detached: false };
+  }
+  async group() {
+    if (this.backend === "extension" && this._extClient) {
+      const res = await this._extClient.sendRpc("groupTab", { tabId: this.tabId }, 5e3);
+      if (typeof res?.groupId === "number") this.groupId = res.groupId;
+      return res;
+    }
+    return { ok: false, error: "Tab grouping requires the Computer Use REPL Bridge browser extension." };
   }
   async _getBrowserApp() {
     const target = this.pid || appNameForBrowser(this.browser);
@@ -23752,6 +24229,10 @@ var TabHandle = class {
   async focus() {
     this._runtime._checkCancel();
     this._assertForegroundAllowed("tab.focus()");
+    if (this.backend === "extension" && this._extClient) {
+      await this._extClient.sendRpc("activateTab", { tabId: this.tabId, focusWindow: true }, 5e3);
+      return { ok: true, id: this.id, backend: "extension" };
+    }
     if (this.backend === "cdp") {
       if (this._cdpClient) {
         await this._cdpClient.send("Target.activateTarget", { targetId: this.id });
@@ -23781,6 +24262,11 @@ var TabHandle = class {
   }
   async navigate(url) {
     this._runtime._checkCancel();
+    if (this.backend === "extension" && this._extClient) {
+      await this._extClient.sendRpc("navigateTab", { tabId: this.tabId, url: String(url) }, 1e4);
+      this.url = String(url);
+      return { ok: true, url: this.url, backend: "extension" };
+    }
     if (this._hasCdp()) {
       const res = await this._cdp("Page.navigate", { url: String(url) });
       this.url = String(url);
@@ -24029,15 +24515,19 @@ var TabHandle = class {
         fromSurface: true,
         ...fullPage ? { captureBeyondViewport: true } : {}
       });
-      const out = { ok: true, backend: "cdp", base64: res.data, mimeType: "image/png" };
+      const out = { ok: true, backend: this.backend, base64: res.data, mimeType: "image/png" };
       if (emit) await this._runtime._emitImageInternal(out);
-      return { ok: true, backend: "cdp", emitted: emit };
+      return { ok: true, backend: this.backend, emitted: emit };
     }
     const app = await this._getBrowserApp();
     return app.screenshot({ windowId: this.windowId || void 0, emit });
   }
   async close() {
     this._runtime._checkCancel();
+    if (this.backend === "extension" && this._extClient) {
+      await this._extClient.sendRpc("closeTab", { tabId: this.tabId }, 8e3);
+      return { ok: true, closed: true, backend: "extension" };
+    }
     if (this.backend === "cdp") {
       if (this._cdpClient) {
         await this._cdpClient.send("Target.closeTarget", { targetId: this.id });
@@ -24074,6 +24564,18 @@ var BrowserHandle = class {
   }
   async listTabs(opts = {}) {
     this._runtime._checkCancel();
+    if (opts.backend !== "cdp" && opts.backend !== "applescript" && opts.backend !== "window") {
+      const extTabs = await listExtensionTabs(this.name);
+      if (extTabs.length > 0 || opts.backend === "extension") {
+        if (extTabs.length === 0 && opts.backend === "extension") {
+          const st = getExtensionBridgeStatus();
+          throw new Error(
+            `No Computer Use REPL Bridge extension connected for ${this.appName} (listening=${st.listening}, port=${st.port}, tokenFile=${st.tokenFile}).`
+          );
+        }
+        return extTabs;
+      }
+    }
     const connectActivePort = opts.connectActivePort !== false && opts.backend !== "applescript";
     const endpoints = await discoverAllCdpEndpoints({
       connectActivePort,
@@ -24123,6 +24625,40 @@ var BrowserHandle = class {
     const shouldActivate = opts.activate === true;
     const selectInWindow = opts.background === true ? false : opts.selectTab ?? shouldActivate;
     const targetUrl = String(url);
+    if (opts.backend !== "cdp" && opts.backend !== "applescript" && opts.backend !== "window") {
+      const extClients = getConnectedExtensionClients(this.name);
+      if (extClients.length > 0) {
+        const client = extClients[0];
+        const created = await client.sendRpc(
+          "createTab",
+          {
+            url: targetUrl,
+            active: shouldActivate || selectInWindow,
+            group: opts.group !== false,
+            windowId: typeof opts.windowId === "number" ? opts.windowId : void 0
+          },
+          1e4
+        );
+        return new TabHandle(
+          {
+            id: String(created.tabId ?? created.id),
+            tabId: Number(created.tabId ?? created.id),
+            browser: client.browser || this.name,
+            windowId: created.windowId ?? null,
+            tabIndex: (created.index ?? 0) + 1,
+            title: created.title || "",
+            url: created.url || targetUrl,
+            groupId: typeof created.groupId === "number" ? created.groupId : -1,
+            backend: "extension",
+            _extClient: client
+          },
+          this._runtime
+        );
+      }
+      if (opts.backend === "extension") {
+        throw new Error(`No Computer Use REPL Bridge extension connected for ${this.appName}.`);
+      }
+    }
     const cdp = await discoverCdpTargets(this.name, {
       connectActivePort: opts.connectActivePort !== false && opts.backend !== "applescript",
       forceRetry: Boolean(opts.forceRetry)
@@ -24256,10 +24792,10 @@ function uniqueShotId() {
   return `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
 }
 var HELPER_NAME = IS_WINDOWS ? "WinCuaHelper" : "MacCuaHelper";
-var HELPER_BIN = path3.join(BIN_DIR, IS_WINDOWS ? "WinCuaHelper.exe" : "MacCuaHelper");
-var PERMISSIONS_PATH = path3.join(STATE_DIR, "permissions.json");
-var HISTORY_PATH = path3.join(STATE_DIR, "history.jsonl");
-var SCREENSHOTS_DIR = path3.join(STATE_DIR, "screenshots");
+var HELPER_BIN = path4.join(BIN_DIR, IS_WINDOWS ? "WinCuaHelper.exe" : "MacCuaHelper");
+var PERMISSIONS_PATH = path4.join(STATE_DIR, "permissions.json");
+var HISTORY_PATH = path4.join(STATE_DIR, "history.jsonl");
+var SCREENSHOTS_DIR = path4.join(STATE_DIR, "screenshots");
 var PRIMARY_MODIFIER = IS_WINDOWS ? "ctrl" : "cmd";
 var DEFAULT_DENIED_APPS = [
   "1Password",
@@ -24277,39 +24813,39 @@ var DEFAULT_DENIED_APPS = [
 ];
 function loadPermissionsFile() {
   ensureStateDir();
-  if (!fs3.existsSync(PERMISSIONS_PATH)) {
+  if (!fs4.existsSync(PERMISSIONS_PATH)) {
     const initial = {
       mode: "allowlist-except-denied",
       deniedApps: DEFAULT_DENIED_APPS,
       allowedApps: []
     };
-    fs3.writeFileSync(PERMISSIONS_PATH, JSON.stringify(initial, null, 2), { mode: 384 });
+    fs4.writeFileSync(PERMISSIONS_PATH, JSON.stringify(initial, null, 2), { mode: 384 });
     return initial;
   }
   try {
-    return JSON.parse(fs3.readFileSync(PERMISSIONS_PATH, "utf8"));
+    return JSON.parse(fs4.readFileSync(PERMISSIONS_PATH, "utf8"));
   } catch {
     return { mode: "allowlist-except-denied", deniedApps: DEFAULT_DENIED_APPS, allowedApps: [] };
   }
 }
 function savePermissionsFile(data2) {
   ensureStateDir();
-  fs3.writeFileSync(PERMISSIONS_PATH, JSON.stringify(data2, null, 2), { mode: 384 });
+  fs4.writeFileSync(PERMISSIONS_PATH, JSON.stringify(data2, null, 2), { mode: 384 });
 }
 function appendHistory(entry) {
   try {
     ensureStateDir();
     const record2 = { ts: (/* @__PURE__ */ new Date()).toISOString(), ...entry };
-    fs3.appendFileSync(HISTORY_PATH, JSON.stringify(record2) + "\n", { mode: 384 });
+    fs4.appendFileSync(HISTORY_PATH, JSON.stringify(record2) + "\n", { mode: 384 });
   } catch {
   }
 }
 function pruneOldScreenshots(maxFiles = 50) {
   try {
-    if (!fs3.existsSync(SCREENSHOTS_DIR)) return;
-    const files = fs3.readdirSync(SCREENSHOTS_DIR).filter((f) => f.endsWith(".png")).map((f) => ({ name: f, mtime: fs3.statSync(path3.join(SCREENSHOTS_DIR, f)).mtimeMs })).sort((a, b) => b.mtime - a.mtime);
+    if (!fs4.existsSync(SCREENSHOTS_DIR)) return;
+    const files = fs4.readdirSync(SCREENSHOTS_DIR).filter((f) => f.endsWith(".png")).map((f) => ({ name: f, mtime: fs4.statSync(path4.join(SCREENSHOTS_DIR, f)).mtimeMs })).sort((a, b) => b.mtime - a.mtime);
     for (const stale of files.slice(maxFiles)) {
-      fs3.unlinkSync(path3.join(SCREENSHOTS_DIR, stale.name));
+      fs4.unlinkSync(path4.join(SCREENSHOTS_DIR, stale.name));
     }
   } catch {
   }
@@ -25063,9 +25599,9 @@ var AppHandle = class {
     this._assertAllowed();
     this._runtime._checkCancel();
     ensureStateDir();
-    fs3.mkdirSync(SCREENSHOTS_DIR, { recursive: true });
+    fs4.mkdirSync(SCREENSHOTS_DIR, { recursive: true });
     pruneOldScreenshots(50);
-    const outPath = opts.savePath || path3.join(SCREENSHOTS_DIR, `app-${this.pid}-${uniqueShotId()}.png`);
+    const outPath = opts.savePath || path4.join(SCREENSHOTS_DIR, `app-${this.pid}-${uniqueShotId()}.png`);
     let annotations = [];
     if (opts.annotate) {
       const mode = opts.annotate === "all" ? "all" : "actionable";
@@ -25228,6 +25764,12 @@ var CuaRuntime = class {
     resetBrowserCdpCooldown();
     return { ok: true, activePorts: getActivePortStatus() };
   }
+  getExtensionStatus() {
+    return getExtensionBridgeStatus();
+  }
+  async detachBrowserTabs() {
+    return detachAllExtensionTabs();
+  }
   async _withForegroundRestore(opts = {}, fn) {
     this._assertForegroundAllowed(opts.actionName || "foreground input");
     if (this._restoreDepth > 0 || opts.keepFocus === true) {
@@ -25343,13 +25885,28 @@ var CuaRuntime = class {
       lines.push(`- ${a.name} (pid=${a.pid}, bundle=${a.bundleId || "n/a"}${a.active ? ", ACTIVE" : ""})${winDesc ? ` :: ${winDesc}` : ""}`);
     }
     const activePorts = getActivePortStatus();
+    const extStatus = getExtensionBridgeStatus();
     if (browserTabs.length > 0) {
       lines.push("", `Browser Tabs (${browserTabs.length}):`);
       for (const t of browserTabs.slice(0, 30)) {
-        lines.push(`- [${t.browser}/${t.backend}] id=${t.id} "${t.title}" (${t.url})`);
+        const grp = t.groupId >= 0 ? ` [grp=${t.groupId}]` : "";
+        lines.push(`- [${t.browser}/${t.backend}] id=${t.id}${grp} "${t.title}" (${t.url})`);
       }
     }
-    const pendingPorts = activePorts.filter((p) => !p.connected);
+    if (extStatus.connectedBrowsers.length > 0) {
+      lines.push(
+        "",
+        `Extension Bridge: connected on 127.0.0.1:${extStatus.port} (${extStatus.connectedBrowsers.map((b) => b.browser).join(", ")}) \u2014 zero-prompt, tab-grouped background control active.`
+      );
+    } else if (extStatus.enabled && extStatus.listening) {
+      lines.push(
+        "",
+        `Extension Bridge: listening on 127.0.0.1:${extStatus.port} (no browser extension connected yet; token file: ${extStatus.tokenFile}).`
+      );
+    }
+    const pendingPorts = activePorts.filter(
+      (p) => !p.connected && !extStatus.connectedBrowsers.some((b) => b.browser === p.browser)
+    );
     if (pendingPorts.length > 0) {
       lines.push(
         "",
@@ -25361,6 +25918,7 @@ var CuaRuntime = class {
     return {
       ...st,
       mode: this.getMode(),
+      extensionBridge: extStatus,
       activePorts,
       browserTabs
     };
@@ -25446,9 +26004,9 @@ var CuaRuntime = class {
   async screenshot(opts = {}) {
     this._checkCancel();
     ensureStateDir();
-    fs3.mkdirSync(SCREENSHOTS_DIR, { recursive: true });
+    fs4.mkdirSync(SCREENSHOTS_DIR, { recursive: true });
     pruneOldScreenshots(50);
-    const outPath = opts.savePath || path3.join(SCREENSHOTS_DIR, `display-${uniqueShotId()}.png`);
+    const outPath = opts.savePath || path4.join(SCREENSHOTS_DIR, `display-${uniqueShotId()}.png`);
     const res = await callHelper("screenshot", {
       mode: "display",
       displayIndex: opts.displayIndex ?? 0,
@@ -25540,8 +26098,8 @@ Control has been returned to the user and the CUA overlay is hidden. Ask the use
     return { ok: true, takeoverPending: true, reason };
   }
   getHistory(limit = 30) {
-    if (!fs3.existsSync(HISTORY_PATH)) return [];
-    const lines = fs3.readFileSync(HISTORY_PATH, "utf8").trim().split(/\r?\n/).filter(Boolean);
+    if (!fs4.existsSync(HISTORY_PATH)) return [];
+    const lines = fs4.readFileSync(HISTORY_PATH, "utf8").trim().split(/\r?\n/).filter(Boolean);
     return lines.slice(-limit).map((l) => {
       try {
         return JSON.parse(l);
@@ -25671,8 +26229,8 @@ var PersistentReplSession = class {
         let base642 = null;
         let mimeType = "image/png";
         if (typeof img === "string") {
-          if (fs4.existsSync(img)) {
-            base642 = fs4.readFileSync(img).toString("base64");
+          if (fs5.existsSync(img)) {
+            base642 = fs5.readFileSync(img).toString("base64");
             if (img.endsWith(".jpg") || img.endsWith(".jpeg")) mimeType = "image/jpeg";
             else if (img.endsWith(".webp")) mimeType = "image/webp";
           } else {
@@ -25682,8 +26240,8 @@ var PersistentReplSession = class {
           base642 = img.toString("base64");
         } else if (img && typeof img === "object") {
           if (img.base64) base642 = img.base64;
-          else if (img.outputPath && fs4.existsSync(img.outputPath)) {
-            base642 = fs4.readFileSync(img.outputPath).toString("base64");
+          else if (img.outputPath && fs5.existsSync(img.outputPath)) {
+            base642 = fs5.readFileSync(img.outputPath).toString("base64");
           }
           if (img.mimeType) mimeType = img.mimeType;
         }
@@ -25811,9 +26369,10 @@ Use \`nodeRepl.write(value)\` to emit extra text and \`await nodeRepl.emitImage(
 If context was compacted mid-task, call \`await cua.rewriteDocumentation()\`.
 For required manual user steps (login, 2FA, CAPTCHA, payment), call \`await cua.requestTakeover(reason)\` and wait for the user.`;
 var server = new Server(
-  { name: "computer-use-repl", version: "1.1.4" },
+  { name: "computer-use-repl", version: "1.1.5" },
   { capabilities: { tools: {} } }
 );
+startExtensionBridge();
 server.setRequestHandler(ListToolsRequestSchema, async () => ({
   tools: [
     {
@@ -25895,11 +26454,13 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
   };
 });
 process.on("SIGINT", async () => {
+  stopExtensionBridge();
   closeAllBrowserCdpClients();
   await notifyTurnEnded();
   process.exit(0);
 });
 process.on("SIGTERM", async () => {
+  stopExtensionBridge();
   closeAllBrowserCdpClients();
   await notifyTurnEnded();
   process.exit(0);

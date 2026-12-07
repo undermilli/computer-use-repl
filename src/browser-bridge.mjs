@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
+import { getConnectedExtensionClients, getExtensionBridgeStatus } from "./extension-bridge.mjs";
 
 const execFileAsync = promisify(execFile);
 const IS_WINDOWS = process.platform === "win32";
@@ -17,6 +18,9 @@ const BROWSER_APP_NAMES = {
   arc: "Arc",
   brave: "Brave Browser",
   "brave browser": "Brave Browser",
+  whale: "Whale",
+  vivaldi: "Vivaldi",
+  opera: "Opera",
   chromium: "Chromium"
 };
 
@@ -70,6 +74,9 @@ function normalizeBrowserName(name = "chrome") {
   if (key.includes("edge") || key.includes("msedge")) return "edge";
   if (key.includes("arc")) return "arc";
   if (key.includes("brave")) return "brave";
+  if (key.includes("whale")) return "whale";
+  if (key.includes("vivaldi")) return "vivaldi";
+  if (key.includes("opera") || key.includes("opr")) return "opera";
   if (key.includes("chromium")) return "chromium";
   return "chrome";
 }
@@ -98,8 +105,8 @@ function isActivePortEnabled() {
 }
 
 function activePortConnectTimeoutMs() {
-  const raw = Number(process.env.CUA_REPL_CDP_CONNECT_TIMEOUT_MS || process.env.AGY_CUA_CDP_CONNECT_TIMEOUT_MS || 12000);
-  return Number.isFinite(raw) && raw >= 200 ? raw : 12000;
+  const raw = Number(process.env.CUA_REPL_CDP_CONNECT_TIMEOUT_MS || process.env.AGY_CUA_CDP_CONNECT_TIMEOUT_MS || 30000);
+  return Number.isFinite(raw) && raw >= 200 ? raw : 30000;
 }
 
 function candidateActivePortFiles(browserKey) {
@@ -184,8 +191,8 @@ function escapeAppleScriptString(str) {
 // MARK: - Persistent Browser-Level CDP Client (DevToolsActivePort, concurrent multi-tab)
 
 const _browserCdpClients = new Map(); // key: browser -> BrowserCdpClient
-const _browserCdpCooldown = new Map(); // key: wsUrl -> timestamp ms
-const CDP_COOLDOWN_MS = 60_000;
+const _browserCdpCooldown = new Map(); // key: wsUrl -> timestamp ms (Infinity = once per session until resetBrowserCdp)
+const CDP_COOLDOWN_MS = Number.POSITIVE_INFINITY;
 
 class BrowserCdpClient {
   constructor(entry) {
@@ -718,31 +725,83 @@ async function listBrowserTabsAppleScript(browserKey) {
   }
 }
 
+async function listExtensionTabs(preferredBrowser = null) {
+  const clients = getConnectedExtensionClients(preferredBrowser);
+  const out = [];
+  for (const client of clients) {
+    try {
+      const res = await client.sendRpc("listTabs", {}, 5000);
+      const bName = res?.browser || client.browser || "chrome";
+      for (const t of res?.tabs || []) {
+        out.push({
+          id: String(t.tabId ?? t.id),
+          tabId: Number(t.tabId ?? t.id),
+          browser: bName,
+          windowId: t.windowId ?? null,
+          tabIndex: (t.index ?? 0) + 1,
+          title: t.title || "",
+          url: t.url || "",
+          active: Boolean(t.active),
+          groupId: typeof t.groupId === "number" ? t.groupId : -1,
+          attachable: t.attachable !== false,
+          backend: "extension",
+          _extClient: client
+        });
+      }
+    } catch {}
+  }
+  return out;
+}
+
+export async function detachAllExtensionTabs() {
+  const clients = getConnectedExtensionClients(null);
+  let total = 0;
+  for (const client of clients) {
+    try {
+      const res = await client.sendRpc("detachAll", {}, 5000);
+      total += Number(res?.count || 0);
+    } catch {}
+  }
+  return { ok: true, detachedCount: total, browsers: clients.length };
+}
+
 export async function listAllBrowserTabs(opts = {}) {
+  const tabs = [];
+  const coveredBrowsers = new Set();
+
+  // 1. Highest priority: connected Computer Use REPL Bridge Chromium extension (zero prompt, full login preserved, tab groups)
+  const extTabs = await listExtensionTabs(null);
+  for (const t of extTabs) {
+    coveredBrowsers.add(t.browser);
+    tabs.push(t);
+  }
+
+  // 2. HTTP CDP (--remote-debugging-port) or DevToolsActivePort
   const endpoints = await discoverAllCdpEndpoints({
     connectActivePort: Boolean(opts.connectActivePort),
     forceRetry: Boolean(opts.forceRetry)
   });
-  const tabs = [];
-  const cdpBrowsers = new Set();
   for (const ep of endpoints) {
-    cdpBrowsers.add(ep.browser);
+    if (coveredBrowsers.has(ep.browser)) continue;
+    coveredBrowsers.add(ep.browser);
     tabs.push(...ep.targets);
   }
 
   if (IS_MACOS) {
-    const browsersToProbe = ["chrome", "safari", "arc", "edge", "brave"].filter((b) => !cdpBrowsers.has(b));
+    const browsersToProbe = ["chrome", "safari", "arc", "edge", "brave"].filter((b) => !coveredBrowsers.has(b));
     const results = await Promise.all(browsersToProbe.map((b) => listBrowserTabsAppleScript(b)));
     for (const list of results) tabs.push(...list);
     return tabs;
   }
 
   if (IS_WINDOWS && Array.isArray(opts.apps)) {
-    const winTabs = listWindowsBrowserFallbackFromApps(opts.apps).filter((t) => !cdpBrowsers.has(t.browser));
+    const winTabs = listWindowsBrowserFallbackFromApps(opts.apps).filter((t) => !coveredBrowsers.has(t.browser));
     tabs.push(...winTabs);
   }
   return tabs;
 }
+
+export { getExtensionBridgeStatus };
 
 export function getActivePortStatus() {
   const detected = detectAvailableActivePorts(null);
@@ -764,20 +823,27 @@ export class TabHandle {
     this.title = meta.title || "";
     this.windowIndex = meta.windowIndex || 1;
     this.tabIndex = meta.tabIndex || 1;
+    this.tabId = meta.tabId ?? null;
+    this.groupId = typeof meta.groupId === "number" ? meta.groupId : -1;
     this.windowId = meta.windowId || null;
     this.pid = meta.pid || null;
     this.wsUrl = meta.wsUrl || "";
     this.cdpPort = meta.cdpPort || null;
     this.backend = meta.backend || (IS_WINDOWS ? "window" : "applescript");
     this._cdpClient = meta._cdpClient || null;
+    this._extClient = meta._extClient || null;
     this._runtime = runtime;
   }
 
   _hasCdp() {
+    if (this.backend === "extension" && this._extClient) return true;
     return this.backend === "cdp" && Boolean(this._cdpClient || this.wsUrl);
   }
 
   async _cdp(method, params = {}, timeoutMs = 15000) {
+    if (this.backend === "extension" && this._extClient) {
+      return this._extClient.sendRpc("cdp", { tabId: this.tabId, method, params }, timeoutMs);
+    }
     if (this._cdpClient) {
       return this._cdpClient.sendToTarget(this.id, method, params, timeoutMs);
     }
@@ -785,6 +851,22 @@ export class TabHandle {
       return cdpSend(this.wsUrl, method, params, timeoutMs);
     }
     throw new Error(`CDP is not attached for tab ${this.id} (backend=${this.backend}).`);
+  }
+
+  async detach() {
+    if (this.backend === "extension" && this._extClient) {
+      return this._extClient.sendRpc("detachTab", { tabId: this.tabId }, 5000);
+    }
+    return { ok: true, detached: false };
+  }
+
+  async group() {
+    if (this.backend === "extension" && this._extClient) {
+      const res = await this._extClient.sendRpc("groupTab", { tabId: this.tabId }, 5000);
+      if (typeof res?.groupId === "number") this.groupId = res.groupId;
+      return res;
+    }
+    return { ok: false, error: "Tab grouping requires the Computer Use REPL Bridge browser extension." };
   }
 
   async _getBrowserApp() {
@@ -801,6 +883,10 @@ export class TabHandle {
   async focus() {
     this._runtime._checkCancel();
     this._assertForegroundAllowed("tab.focus()");
+    if (this.backend === "extension" && this._extClient) {
+      await this._extClient.sendRpc("activateTab", { tabId: this.tabId, focusWindow: true }, 5000);
+      return { ok: true, id: this.id, backend: "extension" };
+    }
     if (this.backend === "cdp") {
       if (this._cdpClient) {
         await this._cdpClient.send("Target.activateTarget", { targetId: this.id });
@@ -834,6 +920,11 @@ export class TabHandle {
 
   async navigate(url) {
     this._runtime._checkCancel();
+    if (this.backend === "extension" && this._extClient) {
+      await this._extClient.sendRpc("navigateTab", { tabId: this.tabId, url: String(url) }, 10000);
+      this.url = String(url);
+      return { ok: true, url: this.url, backend: "extension" };
+    }
     if (this._hasCdp()) {
       const res = await this._cdp("Page.navigate", { url: String(url) });
       this.url = String(url);
@@ -1101,9 +1192,9 @@ export class TabHandle {
         fromSurface: true,
         ...(fullPage ? { captureBeyondViewport: true } : {})
       });
-      const out = { ok: true, backend: "cdp", base64: res.data, mimeType: "image/png" };
+      const out = { ok: true, backend: this.backend, base64: res.data, mimeType: "image/png" };
       if (emit) await this._runtime._emitImageInternal(out);
-      return { ok: true, backend: "cdp", emitted: emit };
+      return { ok: true, backend: this.backend, emitted: emit };
     }
     const app = await this._getBrowserApp();
     return app.screenshot({ windowId: this.windowId || undefined, emit });
@@ -1111,6 +1202,10 @@ export class TabHandle {
 
   async close() {
     this._runtime._checkCancel();
+    if (this.backend === "extension" && this._extClient) {
+      await this._extClient.sendRpc("closeTab", { tabId: this.tabId }, 8000);
+      return { ok: true, closed: true, backend: "extension" };
+    }
     if (this.backend === "cdp") {
       if (this._cdpClient) {
         await this._cdpClient.send("Target.closeTarget", { targetId: this.id });
@@ -1149,6 +1244,19 @@ export class BrowserHandle {
 
   async listTabs(opts = {}) {
     this._runtime._checkCancel();
+    if (opts.backend !== "cdp" && opts.backend !== "applescript" && opts.backend !== "window") {
+      const extTabs = await listExtensionTabs(this.name);
+      if (extTabs.length > 0 || opts.backend === "extension") {
+        if (extTabs.length === 0 && opts.backend === "extension") {
+          const st = getExtensionBridgeStatus();
+          throw new Error(
+            `No Computer Use REPL Bridge extension connected for ${this.appName} (listening=${st.listening}, port=${st.port}, tokenFile=${st.tokenFile}).`
+          );
+        }
+        return extTabs;
+      }
+    }
+
     const connectActivePort = opts.connectActivePort !== false && opts.backend !== "applescript";
     const endpoints = await discoverAllCdpEndpoints({
       connectActivePort,
@@ -1206,6 +1314,41 @@ export class BrowserHandle {
     const shouldActivate = opts.activate === true;
     const selectInWindow = opts.background === true ? false : (opts.selectTab ?? shouldActivate);
     const targetUrl = String(url);
+
+    if (opts.backend !== "cdp" && opts.backend !== "applescript" && opts.backend !== "window") {
+      const extClients = getConnectedExtensionClients(this.name);
+      if (extClients.length > 0) {
+        const client = extClients[0];
+        const created = await client.sendRpc(
+          "createTab",
+          {
+            url: targetUrl,
+            active: shouldActivate || selectInWindow,
+            group: opts.group !== false,
+            windowId: typeof opts.windowId === "number" ? opts.windowId : undefined
+          },
+          10000
+        );
+        return new TabHandle(
+          {
+            id: String(created.tabId ?? created.id),
+            tabId: Number(created.tabId ?? created.id),
+            browser: client.browser || this.name,
+            windowId: created.windowId ?? null,
+            tabIndex: (created.index ?? 0) + 1,
+            title: created.title || "",
+            url: created.url || targetUrl,
+            groupId: typeof created.groupId === "number" ? created.groupId : -1,
+            backend: "extension",
+            _extClient: client
+          },
+          this._runtime
+        );
+      }
+      if (opts.backend === "extension") {
+        throw new Error(`No Computer Use REPL Bridge extension connected for ${this.appName}.`);
+      }
+    }
 
     const cdp = await discoverCdpTargets(this.name, {
       connectActivePort: opts.connectActivePort !== false && opts.backend !== "applescript",
