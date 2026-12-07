@@ -23444,7 +23444,7 @@ function registerAllowedExtensionId(rawId, { port = 19222, version: version3 = "
 }
 
 // extension-bridge.mjs
-var BRIDGE_VERSION = "1.1.6";
+var BRIDGE_VERSION = "1.1.7";
 var WS_MAGIC = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 var MAX_FRAME_BYTES = 32 * 1024 * 1024;
 var DEFAULT_PORT = 19222;
@@ -26794,7 +26794,7 @@ Use \`nodeRepl.write(value)\` to emit extra text and \`await nodeRepl.emitImage(
 If context was compacted mid-task, call \`await cua.rewriteDocumentation()\`.
 For required manual user steps (login, 2FA, CAPTCHA, payment), call \`await cua.requestTakeover(reason)\` and wait for the user.`;
 var server = new Server(
-  { name: "computer-use-repl", version: "1.1.6" },
+  { name: "computer-use-repl", version: "1.1.7" },
   { capabilities: { tools: {} } }
 );
 startExtensionBridge();
