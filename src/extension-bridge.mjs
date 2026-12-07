@@ -5,6 +5,14 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { STATE_DIR, ensureStateDir } from "./guardian-client.mjs";
+import {
+  NATIVE_HOST_NAME,
+  ensureNativeMessagingHost,
+  getNativeMessagingStatus,
+  registerAllowedExtensionId
+} from "./native-messaging.mjs";
+
+const BRIDGE_VERSION = "1.1.6";
 
 const WS_MAGIC = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 const MAX_FRAME_BYTES = 32 * 1024 * 1024; // 32 MiB (large full-page PNG screenshots)
@@ -385,8 +393,15 @@ export function startExtensionBridge() {
   srv.listen(_configuredPort, "127.0.0.1", () => {
     const addr = srv.address();
     _listeningPort = typeof addr === "object" && addr ? addr.port : _configuredPort;
+    try {
+      ensureNativeMessagingHost({ port: _listeningPort, version: BRIDGE_VERSION });
+    } catch {}
   });
   if (typeof srv.unref === "function") srv.unref();
+
+  try {
+    ensureNativeMessagingHost({ port: _configuredPort, version: BRIDGE_VERSION });
+  } catch {}
 
   _server = srv;
   return getExtensionBridgeStatus();
@@ -413,6 +428,13 @@ export function getConnectedExtensionClients(preferredBrowser = null) {
   return want === "chrome" ? authed : [];
 }
 
+export function registerExtensionId(extensionId) {
+  return registerAllowedExtensionId(extensionId, {
+    port: _listeningPort || _configuredPort,
+    version: BRIDGE_VERSION
+  });
+}
+
 export function getExtensionBridgeStatus() {
   const authed = [..._clients.values()].filter((c) => c.authenticated && !c._closed);
   return {
@@ -420,6 +442,8 @@ export function getExtensionBridgeStatus() {
     listening: Boolean(_listeningPort),
     port: _listeningPort || _configuredPort,
     tokenFile: EXTENSION_TOKEN_PATH,
+    nativeHost: getNativeMessagingStatus(),
+    nativeHostName: NATIVE_HOST_NAME,
     bindError: _lastBindError || null,
     connectedBrowsers: authed.map((c) => ({
       browser: c.browser,

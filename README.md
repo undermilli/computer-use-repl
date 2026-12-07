@@ -86,11 +86,13 @@ Register `scripts/run-mcp.mjs` as a cross-platform `stdio` MCP server:
 
 For unattended, zero-prompt background tab control **using your existing browser logins** with automatic tab grouping (`CUA`):
 
-1. Open `chrome://extensions` (or `edge://extensions`, `brave://extensions`, etc.) and enable **Developer mode**.
-2. Click **Load unpacked** and select the `extension/` folder inside this plugin.
-3. Click the **Computer Use REPL Bridge** toolbar icon, paste the 64-character token from `extension-token.txt` in your plugin data directory (default `~/.computer-use-repl/extension-token.txt` or `PLUGIN_DATA/extension-token.txt`, auto-created on first server run with `0600` permissions), and click **Save & Connect**.
+- **Chrome Web Store (recommended — zero copy-paste)**: Install [**Computer Use REPL Bridge**](https://chromewebstore.google.com/detail/lfgcjpbmjdmgaopajdlhkhfbhgkihdfk) (ID: `lfgcjpbmjdmgaopajdlhkhfbhgkihdfk`). On first startup, the local MCP server automatically registers the `com.undermilli.computer_use_repl` Native Messaging host for installed Chromium browsers, so the extension pairs automatically with no token copy-paste.
+- **Unpacked / Developer Mode**:
+  1. Open `chrome://extensions` (or `edge://extensions`, `brave://extensions`, etc.) and enable **Developer mode**.
+  2. Click **Load unpacked** and select the `extension/` folder inside this plugin.
+  3. Either run `cua.registerExtensionId("<32-char-id>")` (or set `CUA_REPL_EXTENSION_IDS`) and click **Auto-pair** in the popup, **or** paste the 64-character token from `extension-token.txt` (`0600`) in your plugin data directory and click **Save & Connect**.
 
-Set `CUA_REPL_EXT_PORT` (default `19222`, or `0` to disable the localhost bridge) and `CUA_REPL_CDP_ACTIVE_PORT=0` to suppress Chrome's `chrome://inspect/#remote-debugging` prompt.
+Set `CUA_REPL_EXT_PORT` (default `19222`, or `0` to disable the localhost bridge), `CUA_REPL_DISABLE_NATIVE_HOST=1` to skip Native Messaging host registration, and `CUA_REPL_CDP_ACTIVE_PORT=0` to suppress Chrome's `chrome://inspect/#remote-debugging` prompt.
 
 ---
 

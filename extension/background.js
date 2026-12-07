@@ -5,6 +5,8 @@
 const DEFAULT_CONFIG = {
   port: 19222,
   token: "",
+  tokenSource: "", // "" | "native" | "manual"
+  autoPair: true,
   groupTitle: "CUA",
   groupColor: "blue",
   autoGroupCreated: true,
@@ -13,6 +15,9 @@ const DEFAULT_CONFIG = {
 };
 
 const ALARM_NAME = "cua-bridge-reconnect";
+const NATIVE_HOST_NAME = "com.undermilli.computer_use_repl";
+const NATIVE_PAIR_COOLDOWN_MS = 15000;
+const NATIVE_PAIR_TIMEOUT_MS = 4000;
 const RESTRICTED_URL_RE = /^(chrome|chrome-extension|chrome-untrusted|devtools|edge|brave|vivaldi|opera|whale|about|view-source):/i;
 
 let ws = null;
@@ -20,6 +25,8 @@ let connecting = false;
 let authenticated = false;
 let lastStatus = "disconnected"; // disconnected | connecting | connected | auth_failed | no_token | disabled
 let lastError = "";
+let lastNativePairAt = 0;
+let lastNativeError = "";
 let reconnectDelayMs = 1500;
 let reconnectTimer = null;
 let lastPingAt = 0;
@@ -103,18 +110,101 @@ function disconnectSocket(nextStatus = "disconnected", err = "") {
   setStatus(nextStatus, err);
 }
 
-async function ensureConnected({ force = false } = {}) {
-  const cfg = await loadConfig();
+async function fetchNativeConfig({ force = false } = {}) {
+  if (!chrome.runtime || typeof chrome.runtime.sendNativeMessage !== "function") {
+    lastNativeError = "Native messaging API unavailable";
+    return { ok: false, error: lastNativeError };
+  }
+  const now = Date.now();
+  if (!force && now - lastNativePairAt < NATIVE_PAIR_COOLDOWN_MS) {
+    return { ok: false, skipped: true, error: lastNativeError };
+  }
+  lastNativePairAt = now;
+
+  let timer = null;
+  try {
+    const res = await Promise.race([
+      new Promise((resolve, reject) => {
+        try {
+          chrome.runtime.sendNativeMessage(NATIVE_HOST_NAME, { type: "get_config" }, (reply) => {
+            const rtErr = chrome.runtime.lastError;
+            if (rtErr) reject(new Error(rtErr.message || "Native host unavailable"));
+            else resolve(reply);
+          });
+        } catch (err) {
+          reject(err);
+        }
+      }),
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error("Native host pairing timeout")), NATIVE_PAIR_TIMEOUT_MS);
+      })
+    ]);
+    if (!res || res.ok !== true) {
+      lastNativeError = String(res?.error || "Native host returned error");
+      return { ok: false, error: lastNativeError };
+    }
+    const token = String(res.token || "").trim();
+    if (token.length < 16) {
+      lastNativeError = "Local bridge token not initialized yet";
+      return { ok: false, error: lastNativeError };
+    }
+    const rawPort = Number(res.port);
+    const port = Number.isInteger(rawPort) && rawPort >= 1024 && rawPort <= 65535
+      ? rawPort
+      : DEFAULT_CONFIG.port;
+    lastNativeError = "";
+    return { ok: true, token, port };
+  } catch (err) {
+    lastNativeError = err?.message || String(err);
+    return { ok: false, error: lastNativeError };
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+async function tryAutoPair({ force = false, currentCfg = null } = {}) {
+  const cfg = currentCfg || (await loadConfig());
+  if (!force && cfg.autoPair === false) {
+    return { ok: false, skipped: true };
+  }
+  const res = await fetchNativeConfig({ force });
+  if (!res.ok) return res;
+  const changed = res.token !== String(cfg.token || "").trim() || res.port !== (Number(cfg.port) || DEFAULT_CONFIG.port);
+  const next = await saveConfig({
+    token: res.token,
+    port: res.port,
+    tokenSource: "native"
+  });
+  return { ok: true, changed, config: next };
+}
+
+async function ensureConnected({ force = false, allowNativeRefresh = true } = {}) {
+  let cfg = await loadConfig();
   if (!cfg.enabled) {
     disconnectSocket("disabled", "");
     return;
   }
-  const token = String(cfg.token || "").trim();
+  let token = String(cfg.token || "").trim();
+  if (!token && allowNativeRefresh && cfg.autoPair !== false) {
+    const paired = await tryAutoPair({ force, currentCfg: cfg });
+    if (paired.ok && paired.config) {
+      cfg = paired.config;
+      token = String(cfg.token || "").trim();
+    }
+  }
   if (!token) {
-    disconnectSocket("no_token", "Enter your bridge token from the plugin data directory.");
+    disconnectSocket(
+      "no_token",
+      cfg.autoPair !== false
+        ? "Waiting for local plugin auto-pair (or paste token from extension-token.txt)."
+        : "Enter your bridge token from extension-token.txt."
+    );
     return;
   }
-  const port = Number(cfg.port) || DEFAULT_CONFIG.port;
+  const rawPort = Number(cfg.port);
+  const port = Number.isInteger(rawPort) && rawPort >= 1024 && rawPort <= 65535
+    ? rawPort
+    : DEFAULT_CONFIG.port;
   if (!force && ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) {
     return;
   }
@@ -138,6 +228,20 @@ async function ensureConnected({ force = false } = {}) {
   }
 
   ws = socket;
+  let handledAuthFailure = false;
+
+  async function handleAuthFailure(reason) {
+    if (handledAuthFailure) return;
+    handledAuthFailure = true;
+    disconnectSocket("auth_failed", reason || "Invalid bridge token");
+    if (allowNativeRefresh && cfg.autoPair !== false) {
+      const refreshed = await tryAutoPair({ force: false, currentCfg: cfg });
+      if (refreshed.ok && refreshed.changed) {
+        reconnectDelayMs = 1500;
+        await ensureConnected({ force: true, allowNativeRefresh: false });
+      }
+    }
+  }
 
   socket.addEventListener("open", () => {
     if (ws !== socket) {
@@ -177,7 +281,7 @@ async function ensureConnected({ force = false } = {}) {
     if (msg.type === "auth_error") {
       connecting = false;
       authenticated = false;
-      disconnectSocket("auth_failed", msg.error || "Invalid bridge token");
+      await handleAuthFailure(msg.error || "Invalid bridge token");
       return;
     }
 
@@ -214,7 +318,7 @@ async function ensureConnected({ force = false } = {}) {
     connecting = false;
     authenticated = false;
     if (ev.code === 4001 || ev.code === 4003) {
-      setStatus("auth_failed", ev.reason || "Invalid bridge token");
+      handleAuthFailure(ev.reason || "Invalid bridge token");
       return;
     }
     if (lastStatus !== "disabled" && lastStatus !== "no_token" && lastStatus !== "auth_failed") {
@@ -467,7 +571,11 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         status: lastStatus,
         authenticated,
         error: lastError,
+        lastNativeError,
         browser: detectBrowserName(),
+        extensionId: chrome.runtime.id,
+        nativeHostName: NATIVE_HOST_NAME,
+        tokenSource: cfg.tokenSource || (cfg.token ? "manual" : ""),
         attachedCount: attachedTabs.size,
         lastPingAt,
         config: cfg
@@ -475,10 +583,32 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       return;
     }
     if (msg?.type === "saveConfig") {
-      const next = await saveConfig(msg.config || {});
+      const prev = await loadConfig();
+      const incoming = { ...(msg.config || {}) };
+      if (typeof incoming.token === "string") {
+        const trimmed = incoming.token.trim();
+        incoming.token = trimmed;
+        if (!trimmed) incoming.tokenSource = "";
+        else if (trimmed !== String(prev.token || "").trim()) incoming.tokenSource = "manual";
+      }
+      const next = await saveConfig(incoming);
       reconnectDelayMs = 1500;
       await ensureConnected({ force: true });
       sendResponse({ ok: true, status: lastStatus, config: next });
+      return;
+    }
+    if (msg?.type === "autoPair") {
+      const paired = await tryAutoPair({ force: true });
+      if (paired.ok) {
+        reconnectDelayMs = 1500;
+        await ensureConnected({ force: true, allowNativeRefresh: false });
+      }
+      sendResponse({
+        ok: Boolean(paired.ok),
+        status: lastStatus,
+        error: paired.ok ? "" : (paired.error || "Local pairing host not found"),
+        config: paired.config || (await loadConfig())
+      });
       return;
     }
     if (msg?.type === "reconnect") {
@@ -507,9 +637,14 @@ function setupWatchdogAlarm() {
   }
 }
 
-chrome.alarms.onAlarm.addListener((alarm) => {
-  if (alarm?.name === ALARM_NAME) {
-    ensureConnected();
+chrome.alarms.onAlarm.addListener(async (alarm) => {
+  if (alarm?.name !== ALARM_NAME) return;
+  if (!ws || ws.readyState !== WebSocket.OPEN) {
+    const cfg = await loadConfig();
+    if (cfg.enabled && cfg.autoPair !== false && (lastStatus === "disconnected" || lastStatus === "auth_failed" || lastStatus === "no_token")) {
+      await tryAutoPair({ force: false, currentCfg: cfg });
+    }
+    await ensureConnected({ allowNativeRefresh: false });
   }
 });
 

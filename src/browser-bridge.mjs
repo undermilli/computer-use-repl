@@ -3,7 +3,11 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
-import { getConnectedExtensionClients, getExtensionBridgeStatus } from "./extension-bridge.mjs";
+import {
+  getConnectedExtensionClients,
+  getExtensionBridgeStatus,
+  registerExtensionId
+} from "./extension-bridge.mjs";
 
 const execFileAsync = promisify(execFile);
 const IS_WINDOWS = process.platform === "win32";
@@ -801,7 +805,7 @@ export async function listAllBrowserTabs(opts = {}) {
   return tabs;
 }
 
-export { getExtensionBridgeStatus };
+export { getExtensionBridgeStatus, registerExtensionId };
 
 export function getActivePortStatus() {
   const detected = detectAvailableActivePorts(null);

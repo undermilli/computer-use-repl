@@ -30,7 +30,7 @@ All variables declared with \`let\` / \`const\` / \`var\` persist across \`js\` 
 - \`await cua.open(urlOrPath, { activate: false })\`, \`await cua.launchApp(name, { activate: false })\`, \`await cua.quitApp(name)\`
 - \`cua.getMode()\` / \`cua.setMode({ background: "strict" | "auto" | "foreground", allowForeground: true | false, restoreFocus: true, restoreCursor: true })\` — Default mode is **strict background**. When \`allowForeground: false\` (via \`CUA_REPL_ALLOW_FOREGROUND=0\`), all window-raising calls fail with \`ERR_FOREGROUND_BLOCKED\`.
 - \`await cua.withForeground(async () => { ... }, { restoreFocus: true, restoreCursor: true })\` — Run a multi-step foreground fallback batch and restore the user's previous active window & cursor once at the end (blocked when \`allowForeground: false\`).
-- \`cua.getExtensionStatus()\` / \`await cua.detachBrowserTabs()\` — Inspect the localhost Chromium extension bridge status (port, token file, connected browsers) or detach all active debugger sessions.
+- \`cua.getExtensionStatus()\` / \`cua.registerExtensionId(id)\` / \`await cua.detachBrowserTabs()\` — Inspect the localhost Chromium extension bridge & native messaging auto-pair status, allowlist an unpacked dev extension ID, or detach all active debugger sessions.
 - \`cua.resetBrowserCdp()\` — Clear DevToolsActivePort cooldown to retry connecting persistent browser CDP.
 - \`await cua.sleep(ms)\` — Cancel-aware sleep (aborts immediately if user presses Esc).
 - \`await cua.requestTakeover(reason)\` — Pause & hand control back to the user (for login, 2FA, CAPTCHA, or sensitive approval).

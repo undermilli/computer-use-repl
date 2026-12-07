@@ -20,6 +20,7 @@ import {
   getActivePortStatus,
   resetBrowserCdpCooldown,
   getExtensionBridgeStatus,
+  registerExtensionId,
   detachAllExtensionTabs
 } from "./browser-bridge.mjs";
 
@@ -1101,7 +1102,17 @@ export class CuaRuntime {
   setMode(patch = {}) {
     if (patch && typeof patch === "object") {
       if (patch.allowForeground !== undefined) {
-        this._mode.allowForeground = Boolean(patch.allowForeground);
+        const wantAllow = Boolean(patch.allowForeground);
+        const envRaw = process.env.CUA_REPL_ALLOW_FOREGROUND ?? process.env.AGY_CUA_ALLOW_FOREGROUND;
+        const envLockedOff = envRaw !== undefined && !parseBoolEnv(envRaw, true);
+        if (wantAllow && envLockedOff) {
+          const err = new Error(
+            "ERR_FOREGROUND_LOCKED: Cannot enable allowForeground via setMode() while CUA_REPL_ALLOW_FOREGROUND=0 / AGY_CUA_ALLOW_FOREGROUND=0 is set in plugin environment config."
+          );
+          err.code = "ERR_FOREGROUND_LOCKED";
+          throw err;
+        }
+        this._mode.allowForeground = wantAllow;
       }
       if (patch.background !== undefined) {
         const nextBg = normalizeBackgroundMode(patch.background, this._mode.background);
@@ -1139,6 +1150,10 @@ export class CuaRuntime {
 
   getExtensionStatus() {
     return getExtensionBridgeStatus();
+  }
+
+  registerExtensionId(extensionId) {
+    return registerExtensionId(extensionId);
   }
 
   async detachBrowserTabs() {

@@ -147,6 +147,36 @@
       color: var(--muted);
       line-height: 1.45;
     }
+    .label-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 4px;
+    }
+    .label-row label {
+      margin-bottom: 0;
+    }
+    .mini-btn {
+      flex: 0 0 auto;
+      padding: 2px 7px;
+      font-size: 10.5px;
+      font-weight: 600;
+      border-radius: 5px;
+      color: var(--accent);
+      background: transparent;
+      border: 1px solid var(--border);
+    }
+    .mini-btn:hover {
+      border-color: var(--accent);
+      opacity: 1;
+    }
+    .ext-id {
+      margin-top: 6px;
+      font-size: 10px;
+      color: var(--muted);
+      word-break: break-all;
+      user-select: all;
+    }
     code {
       font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
       font-size: 10.5px;
@@ -167,8 +197,11 @@
   <div id="statusMeta" class="meta"></div>
 
   <div class="field">
-    <label for="token">Bridge Token (from <code>extension-token.txt</code>)</label>
-    <input id="token" type="password" placeholder="Paste 64-char local token" autocomplete="off" />
+    <div class="label-row">
+      <label for="token">Bridge Token <span id="tokenSourceLabel"></span></label>
+      <button id="autoPairBtn" type="button" class="mini-btn" title="Fetch token and port automatically from the local plugin">Auto-pair</button>
+    </div>
+    <input id="token" type="password" placeholder="Auto-filled via native host (or paste manually)" autocomplete="off" />
   </div>
 
   <div class="row">
@@ -201,6 +234,10 @@
     <span>Enable automatic localhost bridge</span>
   </label>
   <label class="check">
+    <input id="autoPair" type="checkbox" checked />
+    <span>Auto-pair with local plugin (no token copy)</span>
+  </label>
+  <label class="check">
     <input id="autoGroupCreated" type="checkbox" checked />
     <span>Group newly created agent tabs</span>
   </label>
@@ -215,8 +252,9 @@
   </div>
 
   <div class="hint">
-    Connects only to <code>127.0.0.1</code> with your local token. Reconnects automatically after browser or host restarts.
+    Pairs automatically over native messaging and connects only to <code>127.0.0.1</code>. Manual fallback: paste from <code>extension-token.txt</code>.
   </div>
+  <div id="extIdRow" class="ext-id"></div>
 
   <script src="popup.js"></script>
 </body>

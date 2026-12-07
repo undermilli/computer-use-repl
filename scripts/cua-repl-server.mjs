@@ -3259,8 +3259,8 @@ var require_utils = __commonJS({
       }
       return ind;
     }
-    function removeDotSegments(path5) {
-      let input = path5;
+    function removeDotSegments(path6) {
+      let input = path6;
       const output = [];
       let nextSlash = -1;
       let len = 0;
@@ -3334,11 +3334,11 @@ var require_utils = __commonJS({
       }
       return output.join("");
     }
-    function removeDotSegmentsRelative(path5) {
-      if (path5 === "" || path5[0] === "/") {
-        return removeDotSegments(path5);
+    function removeDotSegmentsRelative(path6) {
+      if (path6 === "" || path6[0] === "/") {
+        return removeDotSegments(path6);
       }
-      const segments = path5.split("/");
+      const segments = path6.split("/");
       const last = segments.length - 1;
       const output = [];
       let trailingDirectory = false;
@@ -3701,8 +3701,8 @@ var require_schemes = __commonJS({
       }
       if (wsComponent.resourceName) {
         const queryIndex = wsComponent.resourceName.indexOf("?");
-        const path5 = queryIndex === -1 ? wsComponent.resourceName : wsComponent.resourceName.slice(0, queryIndex);
-        wsComponent.path = path5 && path5 !== "/" ? path5 : void 0;
+        const path6 = queryIndex === -1 ? wsComponent.resourceName : wsComponent.resourceName.slice(0, queryIndex);
+        wsComponent.path = path6 && path6 !== "/" ? path6 : void 0;
         wsComponent.query = queryIndex === -1 ? void 0 : wsComponent.resourceName.slice(queryIndex + 1);
         wsComponent.resourceName = void 0;
       }
@@ -7239,12 +7239,12 @@ var require_dist = __commonJS({
         throw new Error(`Unknown format "${name}"`);
       return f;
     };
-    function addFormats(ajv, list, fs6, exportName) {
+    function addFormats(ajv, list, fs7, exportName) {
       var _a3;
       var _b;
       (_a3 = (_b = ajv.opts.code).formats) !== null && _a3 !== void 0 ? _a3 : _b.formats = (0, codegen_1._)`require("ajv-formats/dist/formats").${exportName}`;
       for (const f of list)
-        ajv.addFormat(f, fs6[f]);
+        ajv.addFormat(f, fs7[f]);
     }
     module.exports = exports = formatsPlugin;
     Object.defineProperty(exports, "__esModule", { value: true });
@@ -7254,7 +7254,7 @@ var require_dist = __commonJS({
 
 // index.mjs
 import vm from "node:vm";
-import fs5 from "node:fs";
+import fs6 from "node:fs";
 import util from "node:util";
 import { AsyncLocalStorage } from "node:async_hooks";
 
@@ -13222,10 +13222,10 @@ function mergeDefs(...defs) {
 function cloneDef(schema) {
   return mergeDefs(schema._zod.def);
 }
-function getElementAtPath(obj, path5) {
-  if (!path5)
+function getElementAtPath(obj, path6) {
+  if (!path6)
     return obj;
-  return path5.reduce((acc, key) => acc?.[key], obj);
+  return path6.reduce((acc, key) => acc?.[key], obj);
 }
 function promiseAllObject(promisesObj) {
   const keys = Object.keys(promisesObj);
@@ -13565,11 +13565,11 @@ function explicitlyAborted(x, startIndex = 0) {
   }
   return false;
 }
-function prefixIssues(path5, issues) {
+function prefixIssues(path6, issues) {
   return issues.map((iss) => {
     var _a3;
     (_a3 = iss).path ?? (_a3.path = []);
-    iss.path.unshift(path5);
+    iss.path.unshift(path6);
     return iss;
   });
 }
@@ -14027,16 +14027,16 @@ function flattenError(error2, mapper = (issue2) => issue2.message) {
 }
 function formatError(error2, mapper = (issue2) => issue2.message) {
   const fieldErrors = { _errors: [] };
-  const processError = (error3, path5 = []) => {
+  const processError = (error3, path6 = []) => {
     for (const issue2 of error3.issues) {
       if (issue2.code === "invalid_union" && issue2.errors.length) {
-        issue2.errors.map((issues) => processError({ issues }, [...path5, ...issue2.path]));
+        issue2.errors.map((issues) => processError({ issues }, [...path6, ...issue2.path]));
       } else if (issue2.code === "invalid_key") {
-        processError({ issues: issue2.issues }, [...path5, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path6, ...issue2.path]);
       } else if (issue2.code === "invalid_element") {
-        processError({ issues: issue2.issues }, [...path5, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path6, ...issue2.path]);
       } else {
-        const fullpath = [...path5, ...issue2.path];
+        const fullpath = [...path6, ...issue2.path];
         if (fullpath.length === 0) {
           fieldErrors._errors.push(mapper(issue2));
         } else {
@@ -22774,8 +22774,8 @@ var StdioServerTransport = class {
 
 // cua-runtime.mjs
 import { spawn as spawn3 } from "node:child_process";
-import fs4 from "node:fs";
-import path4 from "node:path";
+import fs5 from "node:fs";
+import path5 from "node:path";
 import { types as utilTypes } from "node:util";
 
 // guardian-client.mjs
@@ -22965,7 +22965,7 @@ All variables declared with \`let\` / \`const\` / \`var\` persist across \`js\` 
 - \`await cua.open(urlOrPath, { activate: false })\`, \`await cua.launchApp(name, { activate: false })\`, \`await cua.quitApp(name)\`
 - \`cua.getMode()\` / \`cua.setMode({ background: "strict" | "auto" | "foreground", allowForeground: true | false, restoreFocus: true, restoreCursor: true })\` \u2014 Default mode is **strict background**. When \`allowForeground: false\` (via \`CUA_REPL_ALLOW_FOREGROUND=0\`), all window-raising calls fail with \`ERR_FOREGROUND_BLOCKED\`.
 - \`await cua.withForeground(async () => { ... }, { restoreFocus: true, restoreCursor: true })\` \u2014 Run a multi-step foreground fallback batch and restore the user's previous active window & cursor once at the end (blocked when \`allowForeground: false\`).
-- \`cua.getExtensionStatus()\` / \`await cua.detachBrowserTabs()\` \u2014 Inspect the localhost Chromium extension bridge status (port, token file, connected browsers) or detach all active debugger sessions.
+- \`cua.getExtensionStatus()\` / \`cua.registerExtensionId(id)\` / \`await cua.detachBrowserTabs()\` \u2014 Inspect the localhost Chromium extension bridge & native messaging auto-pair status, allowlist an unpacked dev extension ID, or detach all active debugger sessions.
 - \`cua.resetBrowserCdp()\` \u2014 Clear DevToolsActivePort cooldown to retry connecting persistent browser CDP.
 - \`await cua.sleep(ms)\` \u2014 Cancel-aware sleep (aborts immediately if user presses Esc).
 - \`await cua.requestTakeover(reason)\` \u2014 Pause & hand control back to the user (for login, 2FA, CAPTCHA, or sensitive approval).
@@ -23039,22 +23039,397 @@ var DOC_FULL = [DOC_STATE, "", DOC_APP, "", DOC_BROWSER].join("\n");
 
 // browser-bridge.mjs
 import { execFile, spawn as spawn2 } from "node:child_process";
-import fs3 from "node:fs";
-import os2 from "node:os";
-import path3 from "node:path";
+import fs4 from "node:fs";
+import os3 from "node:os";
+import path4 from "node:path";
 import { promisify } from "node:util";
 
 // extension-bridge.mjs
 import http from "node:http";
 import crypto from "node:crypto";
+import fs3 from "node:fs";
+import path3 from "node:path";
+
+// native-messaging.mjs
 import fs2 from "node:fs";
+import os2 from "node:os";
 import path2 from "node:path";
+import { execFileSync } from "node:child_process";
+var NATIVE_HOST_NAME = "com.undermilli.computer_use_repl";
+var NATIVE_HOST_DESCRIPTION = "Computer Use REPL Bridge local pairing host";
+var OFFICIAL_EXTENSION_IDS = [
+  "lfgcjpbmjdmgaopajdlhkhfbhgkihdfk"
+];
+var EXTENSION_ID_RE = /^[a-p]{32}$/;
+var BRIDGE_CONFIG_PATH = path2.join(STATE_DIR, "extension-config.json");
+var ALLOWED_IDS_PATH = path2.join(STATE_DIR, "extension-allowed-ids.json");
+function isDisabledByEnv() {
+  const v = String(
+    process.env.CUA_REPL_DISABLE_NATIVE_HOST ?? process.env.AGY_CUA_DISABLE_NATIVE_HOST ?? ""
+  ).trim().toLowerCase();
+  return v === "1" || v === "true" || v === "yes";
+}
+function normalizeExtensionId(raw) {
+  const s = String(raw || "").trim().toLowerCase();
+  const match = s.match(/^chrome-extension:\/\/([a-p]{32})\/?$/);
+  const id = match ? match[1] : s;
+  return EXTENSION_ID_RE.test(id) ? id : null;
+}
+function readStoredAllowedIds() {
+  try {
+    if (!fs2.existsSync(ALLOWED_IDS_PATH)) return [];
+    const parsed = JSON.parse(fs2.readFileSync(ALLOWED_IDS_PATH, "utf8"));
+    if (!Array.isArray(parsed)) return [];
+    return parsed.map(normalizeExtensionId).filter(Boolean);
+  } catch {
+    return [];
+  }
+}
+function collectAllowedExtensionIds() {
+  const out = /* @__PURE__ */ new Set();
+  for (const id of OFFICIAL_EXTENSION_IDS) {
+    const n = normalizeExtensionId(id);
+    if (n) out.add(n);
+  }
+  const envRaw = process.env.CUA_REPL_EXTENSION_IDS || process.env.AGY_CUA_EXTENSION_IDS || "";
+  if (envRaw) {
+    for (const part of envRaw.split(/[\s,;]+/)) {
+      const n = normalizeExtensionId(part);
+      if (n) out.add(n);
+    }
+  }
+  for (const id of readStoredAllowedIds()) {
+    out.add(id);
+  }
+  return [...out];
+}
+function writeAtomic(filePath, content, mode = 384) {
+  fs2.mkdirSync(path2.dirname(filePath), { recursive: true });
+  const tmp = `${filePath}.tmp.${process.pid}.${Date.now()}`;
+  fs2.writeFileSync(tmp, content, { mode });
+  try {
+    fs2.chmodSync(tmp, mode);
+  } catch {
+  }
+  fs2.renameSync(tmp, filePath);
+}
+function shellSingleQuote(str) {
+  return `'${String(str).replace(/'/g, "'\\''")}'`;
+}
+function buildNativeHostScriptSource(stateDir, hostName) {
+  return `// Auto-generated short-lived Native Messaging Host for ${hostName}
+// Reads 1 length-prefixed JSON request from stdin, replies with localhost bridge config, and exits.
+import fs from "node:fs";
+import path from "node:path";
+
+const STATE_DIR = ${JSON.stringify(stateDir)};
+const HOST_NAME = ${JSON.stringify(hostName)};
+const TOKEN_PATH = path.join(STATE_DIR, "extension-token.txt");
+const CONFIG_PATH = path.join(STATE_DIR, "extension-config.json");
+const MAX_REQ_BYTES = 65536;
+
+function sendMessage(obj) {
+  const payload = Buffer.from(JSON.stringify(obj), "utf8");
+  const header = Buffer.alloc(4);
+  header.writeUInt32LE(payload.length, 0);
+  process.stdout.write(header);
+  process.stdout.write(payload);
+}
+
+function readBridgeConfig() {
+  let port = 19222;
+  let version = "";
+  try {
+    if (fs.existsSync(CONFIG_PATH)) {
+      const cfg = JSON.parse(fs.readFileSync(CONFIG_PATH, "utf8"));
+      const p = Number(cfg?.port);
+      if (Number.isInteger(p) && p >= 1024 && p <= 65535) port = p;
+      if (typeof cfg?.version === "string") version = cfg.version;
+    }
+  } catch {}
+  let token = "";
+  try {
+    if (fs.existsSync(TOKEN_PATH)) {
+      token = fs.readFileSync(TOKEN_PATH, "utf8").trim();
+    }
+  } catch {}
+  if (token.length < 16) {
+    return { ok: false, error: "token_not_initialized", port, host: "127.0.0.1", hostName: HOST_NAME };
+  }
+  return { ok: true, host: "127.0.0.1", port, token, version, hostName: HOST_NAME };
+}
+
+function handleRequest(msg) {
+  const type = String(msg?.type || "get_config");
+  if (type === "ping") {
+    return { ok: true, pong: true, hostName: HOST_NAME };
+  }
+  if (type === "get_config") {
+    return readBridgeConfig();
+  }
+  return { ok: false, error: "unknown_request_type" };
+}
+
+let buf = Buffer.alloc(0);
+let handled = false;
+const timer = setTimeout(() => {
+  if (!handled) process.exit(0);
+}, 3000);
+if (typeof timer.unref === "function") timer.unref();
+
+process.stdin.on("data", (chunk) => {
+  if (handled) return;
+  buf = Buffer.concat([buf, chunk]);
+  if (buf.length < 4) return;
+  const len = buf.readUInt32LE(0);
+  if (len > MAX_REQ_BYTES) {
+    handled = true;
+    sendMessage({ ok: false, error: "request_too_large" });
+    process.exit(0);
+    return;
+  }
+  if (buf.length < 4 + len) return;
+  handled = true;
+  clearTimeout(timer);
+  let req = {};
+  try {
+    req = len > 0 ? JSON.parse(buf.subarray(4, 4 + len).toString("utf8")) : {};
+  } catch {
+    sendMessage({ ok: false, error: "invalid_json" });
+    process.exit(0);
+    return;
+  }
+  sendMessage(handleRequest(req));
+  process.exit(0);
+});
+
+process.stdin.on("end", () => {
+  if (!handled) process.exit(0);
+});
+process.stdin.resume();
+`;
+}
+function getPosixBrowserManifestDirs() {
+  const home = os2.homedir();
+  if (process.platform === "darwin") {
+    const appSupport = path2.join(home, "Library", "Application Support");
+    return [
+      { browser: "chrome", base: path2.join(appSupport, "Google", "Chrome") },
+      { browser: "chrome-beta", base: path2.join(appSupport, "Google", "Chrome Beta") },
+      { browser: "chrome-canary", base: path2.join(appSupport, "Google", "Chrome Canary") },
+      { browser: "chromium", base: path2.join(appSupport, "Chromium") },
+      { browser: "edge", base: path2.join(appSupport, "Microsoft Edge") },
+      { browser: "brave", base: path2.join(appSupport, "BraveSoftware", "Brave-Browser") },
+      { browser: "arc", base: path2.join(appSupport, "Arc", "User Data") },
+      { browser: "vivaldi", base: path2.join(appSupport, "Vivaldi") },
+      { browser: "opera", base: path2.join(appSupport, "com.operasoftware.Opera") },
+      { browser: "whale", base: path2.join(appSupport, "Naver", "Whale") }
+    ];
+  }
+  const cfg = process.env.XDG_CONFIG_HOME || path2.join(home, ".config");
+  return [
+    { browser: "chrome", base: path2.join(cfg, "google-chrome") },
+    { browser: "chromium", base: path2.join(cfg, "chromium") },
+    { browser: "edge", base: path2.join(cfg, "microsoft-edge") },
+    { browser: "brave", base: path2.join(cfg, "BraveSoftware", "Brave-Browser") },
+    { browser: "vivaldi", base: path2.join(cfg, "vivaldi") }
+  ];
+}
+function getWindowsRegistryTargets() {
+  return [
+    { browser: "chrome", parent: "HKCU\\Software\\Google\\Chrome", always: true },
+    { browser: "edge", parent: "HKCU\\Software\\Microsoft\\Edge", always: true },
+    { browser: "brave", parent: "HKCU\\Software\\BraveSoftware\\Brave-Browser", always: false },
+    { browser: "chromium", parent: "HKCU\\Software\\Chromium", always: false },
+    { browser: "vivaldi", parent: "HKCU\\Software\\Vivaldi", always: false },
+    { browser: "opera", parent: "HKCU\\Software\\Opera Software\\Opera Stable", always: false },
+    { browser: "whale", parent: "HKCU\\Software\\Naver\\Whale", always: false }
+  ];
+}
+function hasWindowsRegistryKey(keyPath) {
+  try {
+    execFileSync("reg", ["query", keyPath], {
+      stdio: "ignore",
+      windowsHide: true,
+      timeout: 2e3
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+function writeBridgeConfig({ port, version: version3 = "" } = {}) {
+  ensureStateDir();
+  const payload = {
+    host: "127.0.0.1",
+    port: Number(port) || 19222,
+    version: String(version3 || ""),
+    updatedAt: (/* @__PURE__ */ new Date()).toISOString()
+  };
+  writeAtomic(BRIDGE_CONFIG_PATH, JSON.stringify(payload, null, 2) + "\n", 384);
+  return payload;
+}
+var _lastStatus = {
+  installed: false,
+  hostName: NATIVE_HOST_NAME,
+  allowedIds: [],
+  manifests: [],
+  launcherPath: null,
+  reason: "not_initialized",
+  errors: []
+};
+function getNativeMessagingStatus() {
+  return { ..._lastStatus, allowedIds: [..._lastStatus.allowedIds], manifests: [..._lastStatus.manifests], errors: [..._lastStatus.errors] };
+}
+function ensureNativeMessagingHost({ port = 19222, version: version3 = "", customManifestDir = null } = {}) {
+  try {
+    writeBridgeConfig({ port, version: version3 });
+  } catch {
+  }
+  if (isDisabledByEnv()) {
+    _lastStatus = {
+      installed: false,
+      hostName: NATIVE_HOST_NAME,
+      allowedIds: [],
+      manifests: [],
+      launcherPath: null,
+      reason: "disabled_by_env",
+      errors: []
+    };
+    return getNativeMessagingStatus();
+  }
+  const allowedIds = collectAllowedExtensionIds();
+  if (allowedIds.length === 0) {
+    _lastStatus = {
+      installed: false,
+      hostName: NATIVE_HOST_NAME,
+      allowedIds: [],
+      manifests: [],
+      launcherPath: null,
+      reason: "no_allowed_extension_ids",
+      errors: []
+    };
+    return getNativeMessagingStatus();
+  }
+  const errors = [];
+  const manifests = [];
+  const allowedOrigins = allowedIds.map((id) => `chrome-extension://${id}/`);
+  try {
+    ensureStateDir();
+    const scriptPath = path2.join(STATE_DIR, "native-host.mjs");
+    writeAtomic(scriptPath, buildNativeHostScriptSource(STATE_DIR, NATIVE_HOST_NAME), 384);
+    const nodeBin = process.execPath;
+    let launcherPath;
+    if (process.platform === "win32") {
+      launcherPath = path2.join(STATE_DIR, "native-host.cmd");
+      const safeNode = nodeBin.replace(/"/g, "");
+      const safeScript = scriptPath.replace(/"/g, "");
+      const cmdContent = `@echo off\r
+"${safeNode}" "${safeScript}"\r
+`;
+      writeAtomic(launcherPath, cmdContent, 384);
+      const manifestObj = {
+        name: NATIVE_HOST_NAME,
+        description: NATIVE_HOST_DESCRIPTION,
+        path: launcherPath,
+        type: "stdio",
+        allowed_origins: allowedOrigins
+      };
+      const manifestPath = customManifestDir ? path2.join(customManifestDir, `${NATIVE_HOST_NAME}.json`) : path2.join(STATE_DIR, `${NATIVE_HOST_NAME}.json`);
+      writeAtomic(manifestPath, JSON.stringify(manifestObj, null, 2) + "\n", 420);
+      if (customManifestDir) {
+        manifests.push(manifestPath);
+      } else {
+        for (const t of getWindowsRegistryTargets()) {
+          try {
+            if (!t.always && !hasWindowsRegistryKey(t.parent)) continue;
+            const key = `${t.parent}\\NativeMessagingHosts\\${NATIVE_HOST_NAME}`;
+            execFileSync("reg", ["add", key, "/ve", "/t", "REG_SZ", "/d", manifestPath, "/f"], {
+              stdio: "ignore",
+              windowsHide: true,
+              timeout: 3e3
+            });
+            manifests.push(key);
+          } catch (err) {
+            errors.push(`${t.browser}: ${err?.message || String(err)}`);
+          }
+        }
+      }
+    } else {
+      launcherPath = path2.join(STATE_DIR, "native-host.sh");
+      const shContent = `#!/bin/sh
+exec ${shellSingleQuote(nodeBin)} ${shellSingleQuote(scriptPath)}
+`;
+      writeAtomic(launcherPath, shContent, 448);
+      const manifestObj = {
+        name: NATIVE_HOST_NAME,
+        description: NATIVE_HOST_DESCRIPTION,
+        path: launcherPath,
+        type: "stdio",
+        allowed_origins: allowedOrigins
+      };
+      const manifestJson = JSON.stringify(manifestObj, null, 2) + "\n";
+      if (customManifestDir) {
+        const dest = path2.join(customManifestDir, `${NATIVE_HOST_NAME}.json`);
+        writeAtomic(dest, manifestJson, 420);
+        manifests.push(dest);
+      } else {
+        for (const t of getPosixBrowserManifestDirs()) {
+          try {
+            if (!fs2.existsSync(t.base)) continue;
+            const dest = path2.join(t.base, "NativeMessagingHosts", `${NATIVE_HOST_NAME}.json`);
+            writeAtomic(dest, manifestJson, 420);
+            manifests.push(dest);
+          } catch (err) {
+            errors.push(`${t.browser}: ${err?.message || String(err)}`);
+          }
+        }
+      }
+    }
+    _lastStatus = {
+      installed: manifests.length > 0,
+      hostName: NATIVE_HOST_NAME,
+      allowedIds,
+      manifests,
+      launcherPath,
+      reason: manifests.length > 0 ? "ok" : "no_chromium_browser_profiles_found",
+      errors
+    };
+  } catch (err) {
+    errors.push(err?.message || String(err));
+    _lastStatus = {
+      installed: false,
+      hostName: NATIVE_HOST_NAME,
+      allowedIds,
+      manifests,
+      launcherPath: null,
+      reason: "install_error",
+      errors
+    };
+  }
+  return getNativeMessagingStatus();
+}
+function registerAllowedExtensionId(rawId, { port = 19222, version: version3 = "", customManifestDir = null } = {}) {
+  const id = normalizeExtensionId(rawId);
+  if (!id) {
+    throw new Error("Invalid Chromium extension ID. Expected a 32-character lowercase [a-p] ID.");
+  }
+  ensureStateDir();
+  const current2 = new Set(readStoredAllowedIds());
+  current2.add(id);
+  writeAtomic(ALLOWED_IDS_PATH, JSON.stringify([...current2], null, 2) + "\n", 384);
+  const nativeHost = ensureNativeMessagingHost({ port, version: version3, customManifestDir });
+  return { ok: true, extensionId: id, nativeHost };
+}
+
+// extension-bridge.mjs
+var BRIDGE_VERSION = "1.1.6";
 var WS_MAGIC = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 var MAX_FRAME_BYTES = 32 * 1024 * 1024;
 var DEFAULT_PORT = 19222;
 var AUTH_TIMEOUT_MS = 4e3;
 var KEEPALIVE_MS = 2e4;
-var EXTENSION_TOKEN_PATH = path2.join(STATE_DIR, "extension-token.txt");
+var EXTENSION_TOKEN_PATH = path3.join(STATE_DIR, "extension-token.txt");
 function encodeWsFrame(opcode, payloadBuf) {
   const len = payloadBuf.length;
   let header;
@@ -23101,16 +23476,16 @@ function ensureExtensionToken() {
   if (envToken) return envToken;
   ensureStateDir();
   try {
-    if (fs2.existsSync(EXTENSION_TOKEN_PATH)) {
-      const existing = fs2.readFileSync(EXTENSION_TOKEN_PATH, "utf8").trim();
+    if (fs3.existsSync(EXTENSION_TOKEN_PATH)) {
+      const existing = fs3.readFileSync(EXTENSION_TOKEN_PATH, "utf8").trim();
       if (existing.length >= 16) return existing;
     }
   } catch {
   }
   const fresh = crypto.randomBytes(32).toString("hex");
-  fs2.writeFileSync(EXTENSION_TOKEN_PATH, fresh + "\n", { mode: 384 });
+  fs3.writeFileSync(EXTENSION_TOKEN_PATH, fresh + "\n", { mode: 384 });
   try {
-    fs2.chmodSync(EXTENSION_TOKEN_PATH, 384);
+    fs3.chmodSync(EXTENSION_TOKEN_PATH, 384);
   } catch {
   }
   return fresh;
@@ -23399,8 +23774,16 @@ Sec-WebSocket-Accept: ${accept}\r
   srv.listen(_configuredPort, "127.0.0.1", () => {
     const addr = srv.address();
     _listeningPort = typeof addr === "object" && addr ? addr.port : _configuredPort;
+    try {
+      ensureNativeMessagingHost({ port: _listeningPort, version: BRIDGE_VERSION });
+    } catch {
+    }
   });
   if (typeof srv.unref === "function") srv.unref();
+  try {
+    ensureNativeMessagingHost({ port: _configuredPort, version: BRIDGE_VERSION });
+  } catch {
+  }
   _server = srv;
   return getExtensionBridgeStatus();
 }
@@ -23426,6 +23809,12 @@ function getConnectedExtensionClients(preferredBrowser = null) {
   if (exact.length > 0) return exact;
   return want === "chrome" ? authed : [];
 }
+function registerExtensionId(extensionId) {
+  return registerAllowedExtensionId(extensionId, {
+    port: _listeningPort || _configuredPort,
+    version: BRIDGE_VERSION
+  });
+}
 function getExtensionBridgeStatus() {
   const authed = [..._clients.values()].filter((c) => c.authenticated && !c._closed);
   return {
@@ -23433,6 +23822,8 @@ function getExtensionBridgeStatus() {
     listening: Boolean(_listeningPort),
     port: _listeningPort || _configuredPort,
     tokenFile: EXTENSION_TOKEN_PATH,
+    nativeHost: getNativeMessagingStatus(),
+    nativeHostName: NATIVE_HOST_NAME,
     bindError: _lastBindError || null,
     connectedBrowsers: authed.map((c) => ({
       browser: c.browser,
@@ -23544,32 +23935,32 @@ function candidateActivePortFiles(browserKey) {
   if (explicit) {
     return [{ browser: browserKey || "chrome", filePath: explicit }];
   }
-  const home = os2.homedir();
+  const home = os3.homedir();
   const out = [];
   const add = (browser, filePath) => {
     if (!browserKey || browserKey === browser) out.push({ browser, filePath });
   };
   if (IS_MACOS2) {
-    const appSupport = path3.join(home, "Library", "Application Support");
-    add("chrome", path3.join(appSupport, "Google", "Chrome", "DevToolsActivePort"));
-    add("chrome", path3.join(appSupport, "Google", "Chrome Canary", "DevToolsActivePort"));
-    add("edge", path3.join(appSupport, "Microsoft Edge", "DevToolsActivePort"));
-    add("brave", path3.join(appSupport, "BraveSoftware", "Brave-Browser", "DevToolsActivePort"));
-    add("arc", path3.join(appSupport, "Arc", "User Data", "DevToolsActivePort"));
-    add("chromium", path3.join(appSupport, "Chromium", "DevToolsActivePort"));
+    const appSupport = path4.join(home, "Library", "Application Support");
+    add("chrome", path4.join(appSupport, "Google", "Chrome", "DevToolsActivePort"));
+    add("chrome", path4.join(appSupport, "Google", "Chrome Canary", "DevToolsActivePort"));
+    add("edge", path4.join(appSupport, "Microsoft Edge", "DevToolsActivePort"));
+    add("brave", path4.join(appSupport, "BraveSoftware", "Brave-Browser", "DevToolsActivePort"));
+    add("arc", path4.join(appSupport, "Arc", "User Data", "DevToolsActivePort"));
+    add("chromium", path4.join(appSupport, "Chromium", "DevToolsActivePort"));
   } else if (IS_WINDOWS3) {
-    const localAppData = process.env.LOCALAPPDATA || path3.join(home, "AppData", "Local");
-    add("chrome", path3.join(localAppData, "Google", "Chrome", "User Data", "DevToolsActivePort"));
-    add("edge", path3.join(localAppData, "Microsoft", "Edge", "User Data", "DevToolsActivePort"));
-    add("brave", path3.join(localAppData, "BraveSoftware", "Brave-Browser", "User Data", "DevToolsActivePort"));
-    add("chromium", path3.join(localAppData, "Chromium", "User Data", "DevToolsActivePort"));
+    const localAppData = process.env.LOCALAPPDATA || path4.join(home, "AppData", "Local");
+    add("chrome", path4.join(localAppData, "Google", "Chrome", "User Data", "DevToolsActivePort"));
+    add("edge", path4.join(localAppData, "Microsoft", "Edge", "User Data", "DevToolsActivePort"));
+    add("brave", path4.join(localAppData, "BraveSoftware", "Brave-Browser", "User Data", "DevToolsActivePort"));
+    add("chromium", path4.join(localAppData, "Chromium", "User Data", "DevToolsActivePort"));
   }
   return out;
 }
 function readActivePortEntry(browser, filePath) {
   try {
-    if (!fs3.existsSync(filePath)) return null;
-    const raw = fs3.readFileSync(filePath, "utf8").trim();
+    if (!fs4.existsSync(filePath)) return null;
+    const raw = fs4.readFileSync(filePath, "utf8").trim();
     const lines = raw.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
     if (lines.length < 2) return null;
     const port = Number(lines[0]);
@@ -23965,22 +24356,22 @@ function findWindowsBrowserExe(browserKey) {
   const progFiles86 = process.env["ProgramFiles(x86)"] || "C:\\Program Files (x86)";
   const candidatesByBrowser = {
     edge: [
-      path3.join(progFiles86, "Microsoft", "Edge", "Application", "msedge.exe"),
-      path3.join(progFiles, "Microsoft", "Edge", "Application", "msedge.exe")
+      path4.join(progFiles86, "Microsoft", "Edge", "Application", "msedge.exe"),
+      path4.join(progFiles, "Microsoft", "Edge", "Application", "msedge.exe")
     ],
     chrome: [
-      path3.join(progFiles, "Google", "Chrome", "Application", "chrome.exe"),
-      path3.join(progFiles86, "Google", "Chrome", "Application", "chrome.exe"),
-      path3.join(localAppData, "Google", "Chrome", "Application", "chrome.exe")
+      path4.join(progFiles, "Google", "Chrome", "Application", "chrome.exe"),
+      path4.join(progFiles86, "Google", "Chrome", "Application", "chrome.exe"),
+      path4.join(localAppData, "Google", "Chrome", "Application", "chrome.exe")
     ],
     brave: [
-      path3.join(progFiles, "BraveSoftware", "Brave-Browser", "Application", "brave.exe"),
-      path3.join(localAppData, "BraveSoftware", "Brave-Browser", "Application", "brave.exe")
+      path4.join(progFiles, "BraveSoftware", "Brave-Browser", "Application", "brave.exe"),
+      path4.join(localAppData, "BraveSoftware", "Brave-Browser", "Application", "brave.exe")
     ]
   };
   const list = candidatesByBrowser[browserKey] || candidatesByBrowser.chrome;
   for (const p of list) {
-    if (p && fs3.existsSync(p)) return p;
+    if (p && fs4.existsSync(p)) return p;
   }
   return browserKey === "edge" ? "msedge.exe" : browserKey === "brave" ? "brave.exe" : "chrome.exe";
 }
@@ -24792,10 +25183,10 @@ function uniqueShotId() {
   return `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
 }
 var HELPER_NAME = IS_WINDOWS ? "WinCuaHelper" : "MacCuaHelper";
-var HELPER_BIN = path4.join(BIN_DIR, IS_WINDOWS ? "WinCuaHelper.exe" : "MacCuaHelper");
-var PERMISSIONS_PATH = path4.join(STATE_DIR, "permissions.json");
-var HISTORY_PATH = path4.join(STATE_DIR, "history.jsonl");
-var SCREENSHOTS_DIR = path4.join(STATE_DIR, "screenshots");
+var HELPER_BIN = path5.join(BIN_DIR, IS_WINDOWS ? "WinCuaHelper.exe" : "MacCuaHelper");
+var PERMISSIONS_PATH = path5.join(STATE_DIR, "permissions.json");
+var HISTORY_PATH = path5.join(STATE_DIR, "history.jsonl");
+var SCREENSHOTS_DIR = path5.join(STATE_DIR, "screenshots");
 var PRIMARY_MODIFIER = IS_WINDOWS ? "ctrl" : "cmd";
 var DEFAULT_DENIED_APPS = [
   "1Password",
@@ -24813,39 +25204,39 @@ var DEFAULT_DENIED_APPS = [
 ];
 function loadPermissionsFile() {
   ensureStateDir();
-  if (!fs4.existsSync(PERMISSIONS_PATH)) {
+  if (!fs5.existsSync(PERMISSIONS_PATH)) {
     const initial = {
       mode: "allowlist-except-denied",
       deniedApps: DEFAULT_DENIED_APPS,
       allowedApps: []
     };
-    fs4.writeFileSync(PERMISSIONS_PATH, JSON.stringify(initial, null, 2), { mode: 384 });
+    fs5.writeFileSync(PERMISSIONS_PATH, JSON.stringify(initial, null, 2), { mode: 384 });
     return initial;
   }
   try {
-    return JSON.parse(fs4.readFileSync(PERMISSIONS_PATH, "utf8"));
+    return JSON.parse(fs5.readFileSync(PERMISSIONS_PATH, "utf8"));
   } catch {
     return { mode: "allowlist-except-denied", deniedApps: DEFAULT_DENIED_APPS, allowedApps: [] };
   }
 }
 function savePermissionsFile(data2) {
   ensureStateDir();
-  fs4.writeFileSync(PERMISSIONS_PATH, JSON.stringify(data2, null, 2), { mode: 384 });
+  fs5.writeFileSync(PERMISSIONS_PATH, JSON.stringify(data2, null, 2), { mode: 384 });
 }
 function appendHistory(entry) {
   try {
     ensureStateDir();
     const record2 = { ts: (/* @__PURE__ */ new Date()).toISOString(), ...entry };
-    fs4.appendFileSync(HISTORY_PATH, JSON.stringify(record2) + "\n", { mode: 384 });
+    fs5.appendFileSync(HISTORY_PATH, JSON.stringify(record2) + "\n", { mode: 384 });
   } catch {
   }
 }
 function pruneOldScreenshots(maxFiles = 50) {
   try {
-    if (!fs4.existsSync(SCREENSHOTS_DIR)) return;
-    const files = fs4.readdirSync(SCREENSHOTS_DIR).filter((f) => f.endsWith(".png")).map((f) => ({ name: f, mtime: fs4.statSync(path4.join(SCREENSHOTS_DIR, f)).mtimeMs })).sort((a, b) => b.mtime - a.mtime);
+    if (!fs5.existsSync(SCREENSHOTS_DIR)) return;
+    const files = fs5.readdirSync(SCREENSHOTS_DIR).filter((f) => f.endsWith(".png")).map((f) => ({ name: f, mtime: fs5.statSync(path5.join(SCREENSHOTS_DIR, f)).mtimeMs })).sort((a, b) => b.mtime - a.mtime);
     for (const stale of files.slice(maxFiles)) {
-      fs4.unlinkSync(path4.join(SCREENSHOTS_DIR, stale.name));
+      fs5.unlinkSync(path5.join(SCREENSHOTS_DIR, stale.name));
     }
   } catch {
   }
@@ -25599,9 +25990,9 @@ var AppHandle = class {
     this._assertAllowed();
     this._runtime._checkCancel();
     ensureStateDir();
-    fs4.mkdirSync(SCREENSHOTS_DIR, { recursive: true });
+    fs5.mkdirSync(SCREENSHOTS_DIR, { recursive: true });
     pruneOldScreenshots(50);
-    const outPath = opts.savePath || path4.join(SCREENSHOTS_DIR, `app-${this.pid}-${uniqueShotId()}.png`);
+    const outPath = opts.savePath || path5.join(SCREENSHOTS_DIR, `app-${this.pid}-${uniqueShotId()}.png`);
     let annotations = [];
     if (opts.annotate) {
       const mode = opts.annotate === "all" ? "all" : "actionable";
@@ -25733,7 +26124,17 @@ var CuaRuntime = class {
   setMode(patch = {}) {
     if (patch && typeof patch === "object") {
       if (patch.allowForeground !== void 0) {
-        this._mode.allowForeground = Boolean(patch.allowForeground);
+        const wantAllow = Boolean(patch.allowForeground);
+        const envRaw = process.env.CUA_REPL_ALLOW_FOREGROUND ?? process.env.AGY_CUA_ALLOW_FOREGROUND;
+        const envLockedOff = envRaw !== void 0 && !parseBoolEnv(envRaw, true);
+        if (wantAllow && envLockedOff) {
+          const err = new Error(
+            "ERR_FOREGROUND_LOCKED: Cannot enable allowForeground via setMode() while CUA_REPL_ALLOW_FOREGROUND=0 / AGY_CUA_ALLOW_FOREGROUND=0 is set in plugin environment config."
+          );
+          err.code = "ERR_FOREGROUND_LOCKED";
+          throw err;
+        }
+        this._mode.allowForeground = wantAllow;
       }
       if (patch.background !== void 0) {
         const nextBg = normalizeBackgroundMode(patch.background, this._mode.background);
@@ -25766,6 +26167,9 @@ var CuaRuntime = class {
   }
   getExtensionStatus() {
     return getExtensionBridgeStatus();
+  }
+  registerExtensionId(extensionId) {
+    return registerExtensionId(extensionId);
   }
   async detachBrowserTabs() {
     return detachAllExtensionTabs();
@@ -26004,9 +26408,9 @@ var CuaRuntime = class {
   async screenshot(opts = {}) {
     this._checkCancel();
     ensureStateDir();
-    fs4.mkdirSync(SCREENSHOTS_DIR, { recursive: true });
+    fs5.mkdirSync(SCREENSHOTS_DIR, { recursive: true });
     pruneOldScreenshots(50);
-    const outPath = opts.savePath || path4.join(SCREENSHOTS_DIR, `display-${uniqueShotId()}.png`);
+    const outPath = opts.savePath || path5.join(SCREENSHOTS_DIR, `display-${uniqueShotId()}.png`);
     const res = await callHelper("screenshot", {
       mode: "display",
       displayIndex: opts.displayIndex ?? 0,
@@ -26098,8 +26502,8 @@ Control has been returned to the user and the CUA overlay is hidden. Ask the use
     return { ok: true, takeoverPending: true, reason };
   }
   getHistory(limit = 30) {
-    if (!fs4.existsSync(HISTORY_PATH)) return [];
-    const lines = fs4.readFileSync(HISTORY_PATH, "utf8").trim().split(/\r?\n/).filter(Boolean);
+    if (!fs5.existsSync(HISTORY_PATH)) return [];
+    const lines = fs5.readFileSync(HISTORY_PATH, "utf8").trim().split(/\r?\n/).filter(Boolean);
     return lines.slice(-limit).map((l) => {
       try {
         return JSON.parse(l);
@@ -26229,8 +26633,8 @@ var PersistentReplSession = class {
         let base642 = null;
         let mimeType = "image/png";
         if (typeof img === "string") {
-          if (fs5.existsSync(img)) {
-            base642 = fs5.readFileSync(img).toString("base64");
+          if (fs6.existsSync(img)) {
+            base642 = fs6.readFileSync(img).toString("base64");
             if (img.endsWith(".jpg") || img.endsWith(".jpeg")) mimeType = "image/jpeg";
             else if (img.endsWith(".webp")) mimeType = "image/webp";
           } else {
@@ -26240,8 +26644,8 @@ var PersistentReplSession = class {
           base642 = img.toString("base64");
         } else if (img && typeof img === "object") {
           if (img.base64) base642 = img.base64;
-          else if (img.outputPath && fs5.existsSync(img.outputPath)) {
-            base642 = fs5.readFileSync(img.outputPath).toString("base64");
+          else if (img.outputPath && fs6.existsSync(img.outputPath)) {
+            base642 = fs6.readFileSync(img.outputPath).toString("base64");
           }
           if (img.mimeType) mimeType = img.mimeType;
         }
@@ -26369,7 +26773,7 @@ Use \`nodeRepl.write(value)\` to emit extra text and \`await nodeRepl.emitImage(
 If context was compacted mid-task, call \`await cua.rewriteDocumentation()\`.
 For required manual user steps (login, 2FA, CAPTCHA, payment), call \`await cua.requestTakeover(reason)\` and wait for the user.`;
 var server = new Server(
-  { name: "computer-use-repl", version: "1.1.5" },
+  { name: "computer-use-repl", version: "1.1.6" },
   { capabilities: { tools: {} } }
 );
 startExtensionBridge();
