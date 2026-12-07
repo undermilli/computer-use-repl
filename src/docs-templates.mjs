@@ -28,8 +28,9 @@ All variables declared with \`let\` / \`const\` / \`var\` persist across \`js\` 
 - \`await cua.screenshot({ displayIndex: 0, crop, maxDimension: 1600, emit: true })\` — Capture full display.
 - \`await cua.clipboard.read()\` / \`await cua.clipboard.write(text)\`
 - \`await cua.open(urlOrPath, { activate: false })\`, \`await cua.launchApp(name, { activate: false })\`, \`await cua.quitApp(name)\`
-- \`cua.getMode()\` / \`cua.setMode({ background: "strict" | "auto" | "foreground", restoreFocus: true, restoreCursor: true })\` — Default mode is **strict background** (never raises windows or moves the physical mouse cursor).
-- \`await cua.withForeground(async () => { ... }, { restoreFocus: true, restoreCursor: true })\` — Run a multi-step foreground fallback batch and restore the user's previous active window & cursor once at the end.
+- \`cua.getMode()\` / \`cua.setMode({ background: "strict" | "auto" | "foreground", allowForeground: true | false, restoreFocus: true, restoreCursor: true })\` — Default mode is **strict background**. When \`allowForeground: false\` (via \`CUA_REPL_ALLOW_FOREGROUND=0\`), all window-raising calls fail with \`ERR_FOREGROUND_BLOCKED\`.
+- \`await cua.withForeground(async () => { ... }, { restoreFocus: true, restoreCursor: true })\` — Run a multi-step foreground fallback batch and restore the user's previous active window & cursor once at the end (blocked when \`allowForeground: false\`).
+- \`cua.resetBrowserCdp()\` — Clear DevToolsActivePort cooldown to retry connecting persistent browser CDP.
 - \`await cua.sleep(ms)\` — Cancel-aware sleep (aborts immediately if user presses Esc).
 - \`await cua.requestTakeover(reason)\` — Pause & hand control back to the user (for login, 2FA, CAPTCHA, or sensitive approval).
 - \`cua.permissions.list()\` / \`cua.permissions.allow(app)\` / \`cua.permissions.deny(app)\`
@@ -80,18 +81,24 @@ export const DOC_BROWSER = `
 Use the \`cua\` browser surface when coordinating native ${OS_LABEL} apps and browser tabs inside a single script.
 
 ## Browser Handle (\`browser\`)
-- \`await browser.listTabs()\` — List open tabs (id, title, url, backend).
-- \`await browser.createTab(url)\` — Open a new tab and return \`TabHandle\`.
-- \`await browser.getTab({ url } | tabId)\` — Attach to a tab.
+- Supports **legacy HTTP CDP** (\`--remote-debugging-port=9222\`) AND **Chrome/Edge/Brave \`DevToolsActivePort\`** (\`chrome://inspect/#remote-debugging\`, persistent single WebSocket with concurrent multi-tab \`flatten\` sessions).
+- \`await browser.listTabs({ backend, forceRetry })\` — List open tabs (id, title, url, backend).
+- \`await browser.createTab(url, { activate: false, background: true })\` — Open a new background tab without raising the browser window or switching the user's active tab.
+- \`await browser.getTab({ url } | tabId, { backend, forceRetry })\` — Attach to a tab.
 
-## Tab Handle (\`tab\`)
+## Tab Handle (\`tab\`) — Zero-Focus Background Input (CDP)
 - Properties: \`tab.id\`, \`tab.browser\`, \`tab.url\`, \`tab.title\`, \`tab.backend\` (\`"cdp"\`, \`"applescript"\`, or \`"window"\`)
-- \`await tab.focus()\` — Activate the tab.
-- \`await tab.navigate(url)\` — Navigate to a URL.
+- \`await tab.click(cssSelectorOrViewportXY, { button, count, modifiers })\` — Zero-focus click via CDP \`Input.dispatchMouseEvent\` (works on **cross-origin iframes** without raising the window or moving the mouse cursor!).
+- \`await tab.doubleClick(target, opts)\` / \`await tab.rightClick(target, opts)\` / \`await tab.move(x, y)\`
+- \`await tab.type(text, { selector, clear: false, submit: false, newlineShift: false })\` — Zero-focus Unicode typing via CDP \`Input.insertText\` (**never touches OS clipboard** or window focus).
+- \`await tab.press(key, { modifiers, repeat })\` / \`await tab.hotkey("ctrl+a")\` — Zero-focus key event via CDP \`Input.dispatchKeyEvent\`.
+- \`await tab.scroll(dx, dy, { x, y })\` — Zero-focus scroll via CDP \`mouseWheel\`.
+- \`await tab.navigate(url)\` — Navigate to a URL in the background.
 - \`await tab.eval(jsExpression)\` — Evaluate JavaScript in the page (CDP WebSocket on macOS/Windows, or Apple Events on macOS).
 - \`await tab.getText()\` — Extract visible page text.
-- \`await tab.screenshot({ emit: true })\` — Capture page (CDP screenshot or browser window capture).
-- \`await tab.close()\` — Close the tab.
+- \`await tab.screenshot({ emit: true, fullPage: false })\` — Capture page surface even when occluded or inactive (CDP \`fromSurface: true\`).
+- \`await tab.close()\` — Close the tab in the background.
+- \`await tab.focus()\` — Activate the tab (blocked when \`allowForeground: false\`).
 `.trim();
 
 export const DOC_FULL = [DOC_STATE, "", DOC_APP, "", DOC_BROWSER].join("\n");

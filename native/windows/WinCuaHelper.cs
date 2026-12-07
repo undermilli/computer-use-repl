@@ -2683,6 +2683,33 @@ namespace WinCuaHelper
             }
         }
 
+        private static void EmitInputResult(Dictionary<string, object> payload, IntPtr prevFg, int? targetPid, bool isPidDelivery)
+        {
+            if (isPidDelivery && prevFg != IntPtr.Zero && targetPid.HasValue && targetPid.Value > 0 &&
+                NativeMethods.IsWindow(prevFg) && !NativeMethods.IsIconic(prevFg))
+            {
+                uint prevPid;
+                NativeMethods.GetWindowThreadProcessId(prevFg, out prevPid);
+                if ((int)prevPid != targetPid.Value)
+                {
+                    Thread.Sleep(20);
+                    IntPtr nowFg = NativeMethods.GetForegroundWindow();
+                    if (nowFg != IntPtr.Zero && nowFg != prevFg)
+                    {
+                        uint nowPid;
+                        NativeMethods.GetWindowThreadProcessId(nowFg, out nowPid);
+                        if ((int)nowPid == targetPid.Value)
+                        {
+                            bool restored = ActivateWindowReliably(prevFg);
+                            payload["appSelfActivated"] = true;
+                            payload["focusRestored"] = restored;
+                        }
+                    }
+                }
+            }
+            EmitJson(payload);
+        }
+
         private static void CmdInput(Dictionary<string, object> req)
         {
             string op = GetString(req, "op");
@@ -2697,6 +2724,8 @@ namespace WinCuaHelper
             long? reqWindowId = GetNullableLong(req, "windowId");
             int? targetPid = (delivery == "pid") ? reqPid : null;
             bool isPidMode = targetPid.HasValue && targetPid.Value > 0;
+            bool guardFg = GetBool(req, "guardForeground", true);
+            IntPtr prevFg = (isPidMode && guardFg) ? NativeMethods.GetForegroundWindow() : IntPtr.Zero;
 
             switch (op)
             {
@@ -2779,11 +2808,11 @@ namespace WinCuaHelper
                         }
                     }
 
-                    EmitJson(new Dictionary<string, object>
+                    EmitInputResult(new Dictionary<string, object>
                     {
                         { "ok", true }, { "op", op }, { "x", x.Value }, { "y", y.Value },
                         { "button", button }, { "count", count }, { "delivery", (isPidMode || usedFallback) ? "pid" : "hid" }
-                    });
+                    }, prevFg, targetPid, isPidMode);
                     break;
                 }
 
@@ -2851,7 +2880,7 @@ namespace WinCuaHelper
                         NativeMethods.ScreenToClient(target, ref pEnd);
                         NativeMethods.PostMessage(target, NativeMethods.WM_LBUTTONUP, IntPtr.Zero, MakeLParam(pEnd.X, pEnd.Y));
                     }
-                    EmitJson(new Dictionary<string, object> { { "ok", true }, { "op", op }, { "delivery", (isPidMode || usedFallback) ? "pid" : "hid" } });
+                    EmitInputResult(new Dictionary<string, object> { { "ok", true }, { "op", op }, { "delivery", (isPidMode || usedFallback) ? "pid" : "hid" } }, prevFg, targetPid, isPidMode);
                     break;
                 }
 
@@ -2899,10 +2928,10 @@ namespace WinCuaHelper
                         }
                     }
 
-                    EmitJson(new Dictionary<string, object>
+                    EmitInputResult(new Dictionary<string, object>
                     {
                         { "ok", true }, { "op", op }, { "dx", dx }, { "dy", dy }, { "delivery", (isPidMode || usedFallback) ? "pid" : "hid" }
-                    });
+                    }, prevFg, targetPid, isPidMode);
                     break;
                 }
 
@@ -2962,10 +2991,10 @@ namespace WinCuaHelper
                         }
                         if (delayMs > 0) Thread.Sleep(delayMs);
                     }
-                    EmitJson(new Dictionary<string, object>
+                    EmitInputResult(new Dictionary<string, object>
                     {
                         { "ok", true }, { "op", op }, { "length", text.Length }, { "delivery", usePid ? "pid" : "hid" }
-                    });
+                    }, prevFg, targetPid, isPidMode);
                     break;
                 }
 
@@ -3019,10 +3048,10 @@ namespace WinCuaHelper
                         }
                         if (repeat > 1) Thread.Sleep(25);
                     }
-                    EmitJson(new Dictionary<string, object>
+                    EmitInputResult(new Dictionary<string, object>
                     {
                         { "ok", true }, { "op", op }, { "key", normalized }, { "delivery", usePid ? "pid" : "hid" }
-                    });
+                    }, prevFg, targetPid, isPidMode);
                     break;
                 }
 

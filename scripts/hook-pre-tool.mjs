@@ -36,4 +36,14 @@ if (/cua\.permissions\.(allow|reset)\s*\(/.test(code)) {
   process.exit(0);
 }
 
+if (/cua\.setMode\s*\([\s\S]*allowForeground\s*:\s*true/.test(code)) {
+  process.stdout.write(
+    JSON.stringify({
+      decision: "force_ask",
+      reason: "This script enables foreground window activation (may briefly raise windows and move your cursor). Confirm to proceed."
+    }) + "\n"
+  );
+  process.exit(0);
+}
+
 process.stdout.write(JSON.stringify({ decision: "allow" }) + "\n");

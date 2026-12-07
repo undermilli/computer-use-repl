@@ -775,6 +775,29 @@ func postKey(_ keyCode: CGKeyCode, flags: CGEventFlags = [], targetPid: pid_t? =
     }
 }
 
+func restoreIfSelfActivated(prevPid: pid_t?, targetPid: pid_t?) -> (Bool, Bool) {
+    guard let prev = prevPid, prev > 0, let target = targetPid, target > 0, prev != target else {
+        return (false, false)
+    }
+    usleep(20_000)
+    let nowPid = NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0
+    if nowPid == target {
+        let restored = NSRunningApplication(processIdentifier: prev)?.activate(options: []) ?? false
+        return (true, restored)
+    }
+    return (false, false)
+}
+
+func emitInputResult(_ base: [String: Any], prevPid: pid_t?, targetPid: pid_t?) -> Never {
+    var payload = base
+    let (selfActivated, restored) = restoreIfSelfActivated(prevPid: prevPid, targetPid: targetPid)
+    if selfActivated {
+        payload["appSelfActivated"] = true
+        payload["focusRestored"] = restored
+    }
+    emitJSON(payload)
+}
+
 func cmdInput(_ req: [String: Any]) {
     guard AXIsProcessTrusted() else {
         emitError("Accessibility permission not granted.", code: "ERR_NO_AX_PERMISSION")
@@ -784,6 +807,8 @@ func cmdInput(_ req: [String: Any]) {
     }
     let delivery = (req["delivery"] as? String) ?? "pid"
     let targetPid: pid_t? = (delivery == "pid") ? (req["pid"] as? Int).map { pid_t($0) } : nil
+    let guardFg = (req["guardForeground"] as? Bool) ?? true
+    let prevFrontPid: pid_t? = (targetPid != nil && guardFg) ? NSWorkspace.shared.frontmostApplication?.processIdentifier : nil
     let src = CGEventSource(stateID: .hidSystemState)
 
     switch op {
@@ -836,7 +861,7 @@ func cmdInput(_ req: [String: Any]) {
             }
             if clickState < count { usleep(35_000) }
         }
-        emitJSON(["ok": true, "op": op, "x": x, "y": y, "button": buttonStr, "count": count, "delivery": targetPid != nil ? "pid" : "hid"])
+        emitInputResult(["ok": true, "op": op, "x": x, "y": y, "button": buttonStr, "count": count, "delivery": targetPid != nil ? "pid" : "hid"], prevPid: prevFrontPid, targetPid: targetPid)
 
     case "drag":
         guard let fx = req["fromX"] as? Double, let fy = req["fromY"] as? Double,
@@ -867,7 +892,7 @@ func cmdInput(_ req: [String: Any]) {
         if let up = CGEvent(mouseEventSource: src, mouseType: .leftMouseUp, mouseCursorPosition: endPt, mouseButton: .left) {
             postEvent(up, targetPid: targetPid)
         }
-        emitJSON(["ok": true, "op": op, "delivery": targetPid != nil ? "pid" : "hid"])
+        emitInputResult(["ok": true, "op": op, "delivery": targetPid != nil ? "pid" : "hid"], prevPid: prevFrontPid, targetPid: targetPid)
 
     case "scroll":
         let dx = Int32((req["dx"] as? Int) ?? 0)
@@ -884,7 +909,7 @@ func cmdInput(_ req: [String: Any]) {
             }
             postEvent(ev, targetPid: targetPid)
         }
-        emitJSON(["ok": true, "op": op, "dx": Int(dx), "dy": Int(dy), "delivery": targetPid != nil ? "pid" : "hid"])
+        emitInputResult(["ok": true, "op": op, "dx": Int(dx), "dy": Int(dy), "delivery": targetPid != nil ? "pid" : "hid"], prevPid: prevFrontPid, targetPid: targetPid)
 
     case "type":
         guard let text = req["text"] as? String else {
@@ -909,7 +934,7 @@ func cmdInput(_ req: [String: Any]) {
             }
             if delayMs > 0 { usleep(useconds_t(delayMs * 1000)) }
         }
-        emitJSON(["ok": true, "op": op, "length": text.count, "delivery": targetPid != nil ? "pid" : "hid"])
+        emitInputResult(["ok": true, "op": op, "length": text.count, "delivery": targetPid != nil ? "pid" : "hid"], prevPid: prevFrontPid, targetPid: targetPid)
 
     case "key":
         guard let keyName = req["key"] as? String else {
@@ -925,7 +950,7 @@ func cmdInput(_ req: [String: Any]) {
             postKey(code, flags: mods, targetPid: targetPid)
             if repeatCount > 1 { usleep(25_000) }
         }
-        emitJSON(["ok": true, "op": op, "key": normalized, "delivery": targetPid != nil ? "pid" : "hid"])
+        emitInputResult(["ok": true, "op": op, "key": normalized, "delivery": targetPid != nil ? "pid" : "hid"], prevPid: prevFrontPid, targetPid: targetPid)
 
     default:
         emitError("Unknown input op: \(op)", code: "ERR_INVALID_ARGS")

@@ -7256,6 +7256,7 @@ var require_dist = __commonJS({
 import vm from "node:vm";
 import fs4 from "node:fs";
 import util from "node:util";
+import { AsyncLocalStorage } from "node:async_hooks";
 
 // node_modules/acorn/dist/acorn.mjs
 var astralIdentifierCodes = [509, 0, 227, 0, 150, 4, 294, 9, 1368, 2, 2, 1, 6, 3, 41, 2, 5, 0, 166, 1, 574, 3, 9, 9, 7, 9, 32, 4, 318, 1, 31, 4, 33, 15, 71, 10, 50, 3, 123, 2, 54, 14, 32, 10, 3, 1, 11, 3, 46, 10, 8, 0, 46, 9, 7, 2, 37, 13, 2, 9, 6, 1, 45, 0, 13, 2, 49, 13, 9, 3, 2, 11, 83, 11, 7, 0, 3, 0, 158, 11, 6, 9, 7, 3, 56, 1, 2, 6, 3, 1, 3, 2, 10, 0, 11, 1, 3, 6, 4, 4, 68, 8, 2, 0, 3, 0, 2, 3, 2, 4, 2, 0, 15, 1, 83, 17, 10, 9, 5, 0, 82, 19, 13, 9, 214, 6, 3, 8, 28, 1, 83, 16, 16, 9, 82, 12, 9, 9, 7, 19, 58, 14, 5, 9, 243, 14, 166, 9, 71, 5, 2, 1, 3, 3, 2, 0, 2, 1, 13, 9, 120, 6, 3, 6, 4, 0, 29, 9, 41, 6, 2, 3, 9, 0, 10, 10, 47, 15, 199, 7, 137, 9, 54, 7, 2, 7, 17, 9, 57, 21, 2, 13, 123, 5, 4, 0, 2, 1, 2, 6, 2, 0, 9, 9, 49, 4, 2, 1, 2, 4, 9, 9, 55, 9, 7, 0, 259, 3, 10, 1, 2, 0, 49, 6, 4, 4, 14, 10, 5350, 0, 7, 14, 11465, 27, 2343, 9, 87, 9, 39, 4, 60, 6, 26, 9, 535, 9, 470, 0, 2, 54, 8, 3, 82, 0, 12, 1, 19628, 1, 4178, 9, 519, 45, 3, 22, 481, 1, 61, 4, 4, 5, 9, 7, 3, 6, 31, 3, 149, 2, 12, 2, 9, 1, 3, 0, 33, 1, 1357, 49, 513, 54, 5, 49, 9, 0, 15, 0, 23, 4, 2, 14, 1361, 6, 2, 16, 3, 6, 2, 1, 2, 4, 101, 0, 161, 6, 10, 9, 357, 0, 62, 13, 499, 13, 245, 1, 2, 9, 233, 0, 3, 0, 8, 1, 6, 0, 475, 6, 110, 6, 6, 9, 4759, 9, 787719, 239];
@@ -22953,8 +22954,9 @@ All variables declared with \`let\` / \`const\` / \`var\` persist across \`js\` 
 - \`await cua.screenshot({ displayIndex: 0, crop, maxDimension: 1600, emit: true })\` \u2014 Capture full display.
 - \`await cua.clipboard.read()\` / \`await cua.clipboard.write(text)\`
 - \`await cua.open(urlOrPath, { activate: false })\`, \`await cua.launchApp(name, { activate: false })\`, \`await cua.quitApp(name)\`
-- \`cua.getMode()\` / \`cua.setMode({ background: "strict" | "auto" | "foreground", restoreFocus: true, restoreCursor: true })\` \u2014 Default mode is **strict background** (never raises windows or moves the physical mouse cursor).
-- \`await cua.withForeground(async () => { ... }, { restoreFocus: true, restoreCursor: true })\` \u2014 Run a multi-step foreground fallback batch and restore the user's previous active window & cursor once at the end.
+- \`cua.getMode()\` / \`cua.setMode({ background: "strict" | "auto" | "foreground", allowForeground: true | false, restoreFocus: true, restoreCursor: true })\` \u2014 Default mode is **strict background**. When \`allowForeground: false\` (via \`CUA_REPL_ALLOW_FOREGROUND=0\`), all window-raising calls fail with \`ERR_FOREGROUND_BLOCKED\`.
+- \`await cua.withForeground(async () => { ... }, { restoreFocus: true, restoreCursor: true })\` \u2014 Run a multi-step foreground fallback batch and restore the user's previous active window & cursor once at the end (blocked when \`allowForeground: false\`).
+- \`cua.resetBrowserCdp()\` \u2014 Clear DevToolsActivePort cooldown to retry connecting persistent browser CDP.
 - \`await cua.sleep(ms)\` \u2014 Cancel-aware sleep (aborts immediately if user presses Esc).
 - \`await cua.requestTakeover(reason)\` \u2014 Pause & hand control back to the user (for login, 2FA, CAPTCHA, or sensitive approval).
 - \`cua.permissions.list()\` / \`cua.permissions.allow(app)\` / \`cua.permissions.deny(app)\`
@@ -23003,24 +23005,31 @@ var DOC_BROWSER = `
 Use the \`cua\` browser surface when coordinating native ${OS_LABEL} apps and browser tabs inside a single script.
 
 ## Browser Handle (\`browser\`)
-- \`await browser.listTabs()\` \u2014 List open tabs (id, title, url, backend).
-- \`await browser.createTab(url)\` \u2014 Open a new tab and return \`TabHandle\`.
-- \`await browser.getTab({ url } | tabId)\` \u2014 Attach to a tab.
+- Supports **legacy HTTP CDP** (\`--remote-debugging-port=9222\`) AND **Chrome/Edge/Brave \`DevToolsActivePort\`** (\`chrome://inspect/#remote-debugging\`, persistent single WebSocket with concurrent multi-tab \`flatten\` sessions).
+- \`await browser.listTabs({ backend, forceRetry })\` \u2014 List open tabs (id, title, url, backend).
+- \`await browser.createTab(url, { activate: false, background: true })\` \u2014 Open a new background tab without raising the browser window or switching the user's active tab.
+- \`await browser.getTab({ url } | tabId, { backend, forceRetry })\` \u2014 Attach to a tab.
 
-## Tab Handle (\`tab\`)
+## Tab Handle (\`tab\`) \u2014 Zero-Focus Background Input (CDP)
 - Properties: \`tab.id\`, \`tab.browser\`, \`tab.url\`, \`tab.title\`, \`tab.backend\` (\`"cdp"\`, \`"applescript"\`, or \`"window"\`)
-- \`await tab.focus()\` \u2014 Activate the tab.
-- \`await tab.navigate(url)\` \u2014 Navigate to a URL.
+- \`await tab.click(cssSelectorOrViewportXY, { button, count, modifiers })\` \u2014 Zero-focus click via CDP \`Input.dispatchMouseEvent\` (works on **cross-origin iframes** without raising the window or moving the mouse cursor!).
+- \`await tab.doubleClick(target, opts)\` / \`await tab.rightClick(target, opts)\` / \`await tab.move(x, y)\`
+- \`await tab.type(text, { selector, clear: false, submit: false, newlineShift: false })\` \u2014 Zero-focus Unicode typing via CDP \`Input.insertText\` (**never touches OS clipboard** or window focus).
+- \`await tab.press(key, { modifiers, repeat })\` / \`await tab.hotkey("ctrl+a")\` \u2014 Zero-focus key event via CDP \`Input.dispatchKeyEvent\`.
+- \`await tab.scroll(dx, dy, { x, y })\` \u2014 Zero-focus scroll via CDP \`mouseWheel\`.
+- \`await tab.navigate(url)\` \u2014 Navigate to a URL in the background.
 - \`await tab.eval(jsExpression)\` \u2014 Evaluate JavaScript in the page (CDP WebSocket on macOS/Windows, or Apple Events on macOS).
 - \`await tab.getText()\` \u2014 Extract visible page text.
-- \`await tab.screenshot({ emit: true })\` \u2014 Capture page (CDP screenshot or browser window capture).
-- \`await tab.close()\` \u2014 Close the tab.
+- \`await tab.screenshot({ emit: true, fullPage: false })\` \u2014 Capture page surface even when occluded or inactive (CDP \`fromSurface: true\`).
+- \`await tab.close()\` \u2014 Close the tab in the background.
+- \`await tab.focus()\` \u2014 Activate the tab (blocked when \`allowForeground: false\`).
 `.trim();
 var DOC_FULL = [DOC_STATE, "", DOC_APP, "", DOC_BROWSER].join("\n");
 
 // browser-bridge.mjs
 import { execFile, spawn as spawn2 } from "node:child_process";
 import fs2 from "node:fs";
+import os2 from "node:os";
 import path2 from "node:path";
 import { promisify } from "node:util";
 var execFileAsync = promisify(execFile);
@@ -23042,6 +23051,41 @@ var WINDOWS_BROWSER_PROCESS_MAP = {
   edge: ["msedge", "msedge.exe"],
   brave: ["brave", "brave.exe"],
   chromium: ["chromium", "chromium.exe"]
+};
+var CDP_MODIFIER_BITS = {
+  alt: 1,
+  opt: 1,
+  option: 1,
+  ctrl: 2,
+  control: 2,
+  meta: 4,
+  cmd: 4,
+  command: 4,
+  win: 4,
+  super: 4,
+  shift: 8
+};
+var CDP_SPECIAL_KEYS = {
+  enter: { key: "Enter", code: "Enter", vk: 13, text: "\r" },
+  return: { key: "Enter", code: "Enter", vk: 13, text: "\r" },
+  tab: { key: "Tab", code: "Tab", vk: 9 },
+  backspace: { key: "Backspace", code: "Backspace", vk: 8 },
+  delete: { key: "Delete", code: "Delete", vk: 46 },
+  escape: { key: "Escape", code: "Escape", vk: 27 },
+  esc: { key: "Escape", code: "Escape", vk: 27 },
+  space: { key: " ", code: "Space", vk: 32, text: " " },
+  up: { key: "ArrowUp", code: "ArrowUp", vk: 38 },
+  arrowup: { key: "ArrowUp", code: "ArrowUp", vk: 38 },
+  down: { key: "ArrowDown", code: "ArrowDown", vk: 40 },
+  arrowdown: { key: "ArrowDown", code: "ArrowDown", vk: 40 },
+  left: { key: "ArrowLeft", code: "ArrowLeft", vk: 37 },
+  arrowleft: { key: "ArrowLeft", code: "ArrowLeft", vk: 37 },
+  right: { key: "ArrowRight", code: "ArrowRight", vk: 39 },
+  arrowright: { key: "ArrowRight", code: "ArrowRight", vk: 39 },
+  home: { key: "Home", code: "Home", vk: 36 },
+  end: { key: "End", code: "End", vk: 35 },
+  pageup: { key: "PageUp", code: "PageUp", vk: 33 },
+  pagedown: { key: "PageDown", code: "PageDown", vk: 34 }
 };
 function normalizeBrowserName(name = "chrome") {
   const key = String(name || "chrome").trim().toLowerCase();
@@ -23067,6 +23111,77 @@ function detectBrowserFromCdpVersion(versionStr = "") {
   if (v.includes("brave")) return "brave";
   return "chrome";
 }
+function isActivePortEnabled() {
+  const raw = process.env.CUA_REPL_CDP_ACTIVE_PORT ?? process.env.AGY_CUA_CDP_ACTIVE_PORT;
+  if (raw === void 0 || raw === "") return true;
+  return !["0", "false", "no", "off"].includes(String(raw).trim().toLowerCase());
+}
+function activePortConnectTimeoutMs() {
+  const raw = Number(process.env.CUA_REPL_CDP_CONNECT_TIMEOUT_MS || process.env.AGY_CUA_CDP_CONNECT_TIMEOUT_MS || 12e3);
+  return Number.isFinite(raw) && raw >= 200 ? raw : 12e3;
+}
+function candidateActivePortFiles(browserKey) {
+  const explicit = process.env.CUA_REPL_CDP_ACTIVE_PORT_FILE || process.env.AGY_CUA_CDP_ACTIVE_PORT_FILE;
+  if (explicit) {
+    return [{ browser: browserKey || "chrome", filePath: explicit }];
+  }
+  const home = os2.homedir();
+  const out = [];
+  const add = (browser, filePath) => {
+    if (!browserKey || browserKey === browser) out.push({ browser, filePath });
+  };
+  if (IS_MACOS2) {
+    const appSupport = path2.join(home, "Library", "Application Support");
+    add("chrome", path2.join(appSupport, "Google", "Chrome", "DevToolsActivePort"));
+    add("chrome", path2.join(appSupport, "Google", "Chrome Canary", "DevToolsActivePort"));
+    add("edge", path2.join(appSupport, "Microsoft Edge", "DevToolsActivePort"));
+    add("brave", path2.join(appSupport, "BraveSoftware", "Brave-Browser", "DevToolsActivePort"));
+    add("arc", path2.join(appSupport, "Arc", "User Data", "DevToolsActivePort"));
+    add("chromium", path2.join(appSupport, "Chromium", "DevToolsActivePort"));
+  } else if (IS_WINDOWS3) {
+    const localAppData = process.env.LOCALAPPDATA || path2.join(home, "AppData", "Local");
+    add("chrome", path2.join(localAppData, "Google", "Chrome", "User Data", "DevToolsActivePort"));
+    add("edge", path2.join(localAppData, "Microsoft", "Edge", "User Data", "DevToolsActivePort"));
+    add("brave", path2.join(localAppData, "BraveSoftware", "Brave-Browser", "User Data", "DevToolsActivePort"));
+    add("chromium", path2.join(localAppData, "Chromium", "User Data", "DevToolsActivePort"));
+  }
+  return out;
+}
+function readActivePortEntry(browser, filePath) {
+  try {
+    if (!fs2.existsSync(filePath)) return null;
+    const raw = fs2.readFileSync(filePath, "utf8").trim();
+    const lines = raw.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+    if (lines.length < 2) return null;
+    const port = Number(lines[0]);
+    const wsPath = lines[1];
+    if (!Number.isInteger(port) || port <= 0 || port > 65535) return null;
+    if (!wsPath.startsWith("/")) return null;
+    return {
+      browser,
+      filePath,
+      port,
+      wsPath,
+      wsUrl: `ws://127.0.0.1:${port}${wsPath}`
+    };
+  } catch {
+    return null;
+  }
+}
+function detectAvailableActivePorts(preferredBrowser = null) {
+  if (!isActivePortEnabled()) return [];
+  const found = [];
+  const seen = /* @__PURE__ */ new Set();
+  for (const cand of candidateActivePortFiles(preferredBrowser)) {
+    const entry = readActivePortEntry(cand.browser, cand.filePath);
+    if (!entry) continue;
+    const key = `${entry.browser}:${entry.port}:${entry.wsPath}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    found.push(entry);
+  }
+  return found;
+}
 async function runOsascript(script) {
   const { stdout } = await execFileAsync("osascript", ["-e", script], {
     timeout: 12e3,
@@ -23076,6 +23191,222 @@ async function runOsascript(script) {
 }
 function escapeAppleScriptString(str) {
   return String(str).replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+}
+var _browserCdpClients = /* @__PURE__ */ new Map();
+var _browserCdpCooldown = /* @__PURE__ */ new Map();
+var CDP_COOLDOWN_MS = 6e4;
+var BrowserCdpClient = class {
+  constructor(entry) {
+    this.browser = entry.browser;
+    this.port = entry.port;
+    this.wsUrl = entry.wsUrl;
+    this.filePath = entry.filePath;
+    this._ws = null;
+    this._connecting = null;
+    this._nextId = 1;
+    this._pending = /* @__PURE__ */ new Map();
+    this._sessions = /* @__PURE__ */ new Map();
+    this._attaching = /* @__PURE__ */ new Map();
+  }
+  isOpen() {
+    return Boolean(this._ws && this._ws.readyState === 1);
+  }
+  async connect(timeoutMs = activePortConnectTimeoutMs()) {
+    if (this.isOpen()) return this;
+    if (this._connecting) return this._connecting;
+    this._connecting = new Promise((resolve, reject) => {
+      let ws;
+      try {
+        ws = new WebSocket(this.wsUrl);
+      } catch (err) {
+        this._connecting = null;
+        reject(err);
+        return;
+      }
+      let settled = false;
+      const timer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        this._connecting = null;
+        try {
+          ws.close();
+        } catch {
+        }
+        reject(new Error(`CDP browser WebSocket connect timed out after ${timeoutMs}ms (approve Chrome's remote debugging prompt if shown).`));
+      }, timeoutMs);
+      ws.addEventListener("open", () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        this._ws = ws;
+        this._connecting = null;
+        _browserCdpCooldown.delete(this.wsUrl);
+        resolve(this);
+      });
+      ws.addEventListener("message", (ev) => {
+        let msg;
+        try {
+          msg = JSON.parse(String(ev.data));
+        } catch {
+          return;
+        }
+        if (msg.id && this._pending.has(msg.id)) {
+          const p = this._pending.get(msg.id);
+          this._pending.delete(msg.id);
+          clearTimeout(p.timer);
+          if (msg.error) p.reject(new Error(msg.error.message || JSON.stringify(msg.error)));
+          else p.resolve(msg.result);
+          return;
+        }
+        if (msg.method === "Target.detachedFromTarget" && msg.params?.sessionId) {
+          for (const [tid, sid] of this._sessions.entries()) {
+            if (sid === msg.params.sessionId) this._sessions.delete(tid);
+          }
+        } else if (msg.method === "Target.targetDestroyed" && msg.params?.targetId) {
+          this._sessions.delete(msg.params.targetId);
+        }
+      });
+      const handleDisconnect = (reason) => {
+        clearTimeout(timer);
+        if (this._ws === ws) this._ws = null;
+        this._sessions.clear();
+        this._attaching.clear();
+        for (const p of this._pending.values()) {
+          clearTimeout(p.timer);
+          p.reject(new Error(reason));
+        }
+        this._pending.clear();
+        if (!settled) {
+          settled = true;
+          this._connecting = null;
+          reject(new Error(reason));
+        }
+      };
+      ws.addEventListener("error", (ev) => {
+        handleDisconnect(`CDP WebSocket error: ${ev?.message || "connection rejected or unavailable"}`);
+      });
+      ws.addEventListener("close", () => {
+        handleDisconnect("CDP browser WebSocket closed");
+      });
+    });
+    return this._connecting;
+  }
+  async send(method, params = {}, { sessionId = null, timeoutMs = 15e3 } = {}) {
+    await this.connect();
+    const id = this._nextId++;
+    const payload = sessionId ? { id, sessionId, method, params } : { id, method, params };
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this._pending.delete(id);
+        reject(new Error(`CDP timeout calling ${method}`));
+      }, timeoutMs);
+      this._pending.set(id, { resolve, reject, timer });
+      try {
+        this._ws.send(JSON.stringify(payload));
+      } catch (err) {
+        clearTimeout(timer);
+        this._pending.delete(id);
+        reject(err);
+      }
+    });
+  }
+  async getPageSession(targetId) {
+    const cached2 = this._sessions.get(targetId);
+    if (cached2 && this.isOpen()) return cached2;
+    if (this._attaching.has(targetId)) return this._attaching.get(targetId);
+    const p = this.send("Target.attachToTarget", { targetId, flatten: true }, { timeoutMs: 1e4 }).then((res) => {
+      const sid = res?.sessionId;
+      if (!sid) throw new Error(`Failed to attach CDP session for target ${targetId}`);
+      this._sessions.set(targetId, sid);
+      return sid;
+    }).finally(() => {
+      this._attaching.delete(targetId);
+    });
+    this._attaching.set(targetId, p);
+    return p;
+  }
+  async sendToTarget(targetId, method, params = {}, timeoutMs = 15e3) {
+    let sessionId = await this.getPageSession(targetId);
+    try {
+      return await this.send(method, params, { sessionId, timeoutMs });
+    } catch (err) {
+      const msg = String(err?.message || "");
+      if (msg.includes("Session with given id not found") || msg.includes("Target closed")) {
+        this._sessions.delete(targetId);
+        if (msg.includes("Session with given id not found")) {
+          sessionId = await this.getPageSession(targetId);
+          return this.send(method, params, { sessionId, timeoutMs });
+        }
+      }
+      throw err;
+    }
+  }
+  async listPageTargets() {
+    const res = await this.send("Target.getTargets", {}, { timeoutMs: 8e3 });
+    const infos = Array.isArray(res?.targetInfos) ? res.targetInfos : [];
+    return infos.filter((t) => t.type === "page").map((t) => ({
+      id: t.targetId,
+      browser: this.browser,
+      title: t.title || "",
+      url: t.url || "",
+      wsUrl: "",
+      cdpPort: this.port,
+      backend: "cdp",
+      _cdpClient: this
+    }));
+  }
+  close() {
+    try {
+      this._ws?.close();
+    } catch {
+    }
+    this._ws = null;
+    this._sessions.clear();
+  }
+};
+function resetBrowserCdpCooldown() {
+  _browserCdpCooldown.clear();
+}
+function closeAllBrowserCdpClients() {
+  for (const client of _browserCdpClients.values()) client.close();
+  _browserCdpClients.clear();
+}
+async function getBrowserCdpClient(preferredBrowser = "chrome", { connectIfNeeded = false, forceRetry = false } = {}) {
+  const bKey = preferredBrowser ? normalizeBrowserName(preferredBrowser) : null;
+  if (bKey === "safari") return null;
+  const existing = bKey ? _browserCdpClients.get(bKey) : [..._browserCdpClients.values()].find((c) => c.isOpen() || c._connecting);
+  const entries = detectAvailableActivePorts(bKey);
+  const entry = entries[0] || null;
+  if (existing && (existing.isOpen() || existing._connecting)) {
+    if (!entry || existing.wsUrl === entry.wsUrl) {
+      if (existing.isOpen()) return existing;
+      try {
+        await existing.connect();
+        return existing;
+      } catch {
+        return null;
+      }
+    }
+    existing.close();
+    _browserCdpClients.delete(existing.browser);
+  }
+  if (!connectIfNeeded || !entry) return null;
+  const coolUntil = _browserCdpCooldown.get(entry.wsUrl) || 0;
+  if (!forceRetry && Date.now() < coolUntil) {
+    return null;
+  }
+  const client = new BrowserCdpClient(entry);
+  _browserCdpClients.set(entry.browser, client);
+  try {
+    await client.connect();
+    return client;
+  } catch {
+    if (_browserCdpClients.get(entry.browser) === client) {
+      _browserCdpClients.delete(entry.browser);
+    }
+    _browserCdpCooldown.set(entry.wsUrl, Date.now() + CDP_COOLDOWN_MS);
+    return null;
+  }
 }
 async function probeCdpPort(port) {
   try {
@@ -23115,14 +23446,30 @@ async function probeCdpPort(port) {
     return null;
   }
 }
-async function discoverAllCdpEndpoints() {
-  const portsRaw = process.env.CUA_REPL_CDP_PORTS || process.env.MAC_CUA_CDP_PORTS || "9222,9223";
+async function discoverAllCdpEndpoints({ connectActivePort = false, forceRetry = false } = {}) {
+  const portsRaw = process.env.CUA_REPL_CDP_PORTS || process.env.AGY_CUA_CDP_PORTS || process.env.MAC_CUA_CDP_PORTS || "9222,9223";
   const ports = portsRaw.split(",").map((p) => Number(p.trim())).filter((p) => Number.isInteger(p) && p > 0);
-  const results = await Promise.all(ports.map((p) => probeCdpPort(p)));
-  return results.filter(Boolean);
+  const httpResults = (await Promise.all(ports.map((p) => probeCdpPort(p)))).filter(Boolean);
+  const coveredBrowsers = new Set(httpResults.map((r) => r.browser));
+  const out = [...httpResults];
+  const activeEntries = detectAvailableActivePorts(null);
+  for (const entry of activeEntries) {
+    if (coveredBrowsers.has(entry.browser)) continue;
+    const client = await getBrowserCdpClient(entry.browser, { connectIfNeeded: connectActivePort, forceRetry });
+    if (!client) continue;
+    try {
+      const targets = await client.listPageTargets();
+      coveredBrowsers.add(entry.browser);
+      out.push({ port: entry.port, browser: entry.browser, targets, _cdpClient: client });
+    } catch {
+      client.close();
+      _browserCdpClients.delete(entry.browser);
+    }
+  }
+  return out;
 }
-async function discoverCdpTargets(preferredBrowser = null) {
-  const endpoints = await discoverAllCdpEndpoints();
+async function discoverCdpTargets(preferredBrowser = null, { connectActivePort = false, forceRetry = false } = {}) {
+  const endpoints = await discoverAllCdpEndpoints({ connectActivePort, forceRetry });
   if (endpoints.length === 0) return null;
   if (preferredBrowser) {
     const exact = endpoints.find((e) => e.browser === preferredBrowser);
@@ -23161,8 +23508,37 @@ async function cdpSend(wsUrl, method, params = {}, timeoutMs = 15e3) {
       } catch {
       }
     });
-    ws.addEventListener("error", (ev) => finish(new Error(`CDP WebSocket error: ${ev.message || "connection failed"}`)));
+    ws.addEventListener("error", (ev) => finish(new Error(`CDP WebSocket error: ${ev?.message || "connection failed"}`)));
   });
+}
+function buildModifierMask(modifiers = []) {
+  let mask = 0;
+  for (const m of modifiers) {
+    const bit = CDP_MODIFIER_BITS[String(m || "").trim().toLowerCase()];
+    if (bit) mask |= bit;
+  }
+  return mask;
+}
+function resolveCdpKey(keyName) {
+  const raw = String(keyName || "").trim();
+  const lower = raw.toLowerCase();
+  if (CDP_SPECIAL_KEYS[lower]) return CDP_SPECIAL_KEYS[lower];
+  if (raw.length === 1) {
+    const upper = raw.toUpperCase();
+    const isLetter = upper >= "A" && upper <= "Z";
+    const isDigit = upper >= "0" && upper <= "9";
+    return {
+      key: raw,
+      code: isLetter ? `Key${upper}` : isDigit ? `Digit${upper}` : raw,
+      vk: upper.charCodeAt(0),
+      text: raw
+    };
+  }
+  if (/^f([1-9]|1[0-2])$/.test(lower)) {
+    const n = Number(lower.slice(1));
+    return { key: `F${n}`, code: `F${n}`, vk: 111 + n };
+  }
+  return { key: raw, code: raw, vk: 0 };
 }
 function findWindowsBrowserExe(browserKey) {
   const localAppData = process.env.LOCALAPPDATA || "";
@@ -23294,7 +23670,10 @@ async function listBrowserTabsAppleScript(browserKey) {
   }
 }
 async function listAllBrowserTabs(opts = {}) {
-  const endpoints = await discoverAllCdpEndpoints();
+  const endpoints = await discoverAllCdpEndpoints({
+    connectActivePort: Boolean(opts.connectActivePort),
+    forceRetry: Boolean(opts.forceRetry)
+  });
   const tabs = [];
   const cdpBrowsers = /* @__PURE__ */ new Set();
   for (const ep of endpoints) {
@@ -23313,6 +23692,17 @@ async function listAllBrowserTabs(opts = {}) {
   }
   return tabs;
 }
+function getActivePortStatus() {
+  const detected = detectAvailableActivePorts(null);
+  return detected.map((e) => {
+    const c = _browserCdpClients.get(e.browser);
+    return {
+      browser: e.browser,
+      port: e.port,
+      connected: Boolean(c && c.isOpen() && c.wsUrl === e.wsUrl)
+    };
+  });
+}
 var TabHandle = class {
   constructor(meta2, runtime) {
     this.id = meta2.id;
@@ -23326,17 +23716,42 @@ var TabHandle = class {
     this.wsUrl = meta2.wsUrl || "";
     this.cdpPort = meta2.cdpPort || null;
     this.backend = meta2.backend || (IS_WINDOWS3 ? "window" : "applescript");
+    this._cdpClient = meta2._cdpClient || null;
     this._runtime = runtime;
+  }
+  _hasCdp() {
+    return this.backend === "cdp" && Boolean(this._cdpClient || this.wsUrl);
+  }
+  async _cdp(method, params = {}, timeoutMs = 15e3) {
+    if (this._cdpClient) {
+      return this._cdpClient.sendToTarget(this.id, method, params, timeoutMs);
+    }
+    if (this.wsUrl) {
+      return cdpSend(this.wsUrl, method, params, timeoutMs);
+    }
+    throw new Error(`CDP is not attached for tab ${this.id} (backend=${this.backend}).`);
   }
   async _getBrowserApp() {
     const target = this.pid || appNameForBrowser(this.browser);
     return this._runtime.getApp(target, { quiet: true, snapshot: false, launch: false });
   }
+  _assertForegroundAllowed(actionName) {
+    if (typeof this._runtime?._assertForegroundAllowed === "function") {
+      this._runtime._assertForegroundAllowed(actionName);
+    }
+  }
   async focus() {
     this._runtime._checkCancel();
-    if (this.backend === "cdp" && this.cdpPort) {
-      await fetch(`http://127.0.0.1:${this.cdpPort}/json/activate/${this.id}`);
-      return { ok: true, id: this.id, backend: "cdp" };
+    this._assertForegroundAllowed("tab.focus()");
+    if (this.backend === "cdp") {
+      if (this._cdpClient) {
+        await this._cdpClient.send("Target.activateTarget", { targetId: this.id });
+        return { ok: true, id: this.id, backend: "cdp" };
+      }
+      if (this.cdpPort) {
+        await fetch(`http://127.0.0.1:${this.cdpPort}/json/activate/${this.id}`);
+        return { ok: true, id: this.id, backend: "cdp" };
+      }
     }
     if (IS_WINDOWS3 || this.backend === "window") {
       const app = await this._getBrowserApp();
@@ -23357,12 +23772,13 @@ var TabHandle = class {
   }
   async navigate(url) {
     this._runtime._checkCancel();
-    if (this.backend === "cdp" && this.wsUrl) {
-      const res = await cdpSend(this.wsUrl, "Page.navigate", { url });
-      this.url = url;
-      return { ok: true, url, frameId: res?.frameId, backend: "cdp" };
+    if (this._hasCdp()) {
+      const res = await this._cdp("Page.navigate", { url: String(url) });
+      this.url = String(url);
+      return { ok: true, url: this.url, frameId: res?.frameId, backend: "cdp" };
     }
     if (IS_WINDOWS3 || this.backend === "window") {
+      this._assertForegroundAllowed("tab.navigate() via window fallback (enable browser CDP for background navigation)");
       const app = await this._getBrowserApp();
       await this._runtime._withForegroundRestore(
         { targetPid: app.pid, targetWindowId: this.windowId || void 0 },
@@ -23374,32 +23790,33 @@ var TabHandle = class {
           await app.paste(String(url), { submit: true, foreground: true, restoreFocus: false, restoreCursor: false });
         }
       );
-      this.url = url;
-      return { ok: true, url, backend: "window" };
+      this.url = String(url);
+      return { ok: true, url: this.url, backend: "window" };
     }
     const appName = appNameForBrowser(this.browser);
     const esc2 = escapeAppleScriptString(url);
     const script = `tell application "${appName}" to set URL of tab ${this.tabIndex} of window ${this.windowIndex} to "${esc2}"`;
     await runOsascript(script);
-    this.url = url;
-    return { ok: true, url, backend: "applescript" };
+    this.url = String(url);
+    return { ok: true, url: this.url, backend: "applescript" };
   }
   async eval(expression) {
     this._runtime._checkCancel();
-    if (this.backend === "cdp" && this.wsUrl) {
-      const res = await cdpSend(this.wsUrl, "Runtime.evaluate", {
+    if (this._hasCdp()) {
+      const res = await this._cdp("Runtime.evaluate", {
         expression: String(expression),
         awaitPromise: true,
         returnByValue: true
       });
       if (res?.exceptionDetails) {
-        throw new Error(res.exceptionDetails.text || "Page JS evaluation error");
+        const desc = res.exceptionDetails.exception?.description || res.exceptionDetails.text;
+        throw new Error(desc || "Page JS evaluation error");
       }
       return res?.result?.value;
     }
     if (IS_WINDOWS3 || this.backend === "window") {
       throw new Error(
-        `DOM JavaScript evaluation on Windows requires Chrome/Edge remote debugging (CDP). Launch ${this.browser} with --remote-debugging-port=9222, or use app.snapshot() / tab.screenshot() for window-level control.`
+        `DOM JavaScript evaluation on Windows requires browser CDP (enable chrome://inspect/#remote-debugging or launch ${this.browser} with --remote-debugging-port=9222).`
       );
     }
     const appName = appNameForBrowser(this.browser);
@@ -23415,10 +23832,194 @@ var TabHandle = class {
   async getText() {
     return this.eval("document.body ? document.body.innerText : ''");
   }
-  async screenshot({ emit = true } = {}) {
+  async _resolveViewportPoint(target) {
+    if (target && typeof target === "object" && typeof target.x === "number" && typeof target.y === "number") {
+      return { x: target.x, y: target.y };
+    }
+    if (typeof target === "string") {
+      const selJson = JSON.stringify(target);
+      const rect = await this.eval(`(() => {
+        const el = document.querySelector(${selJson});
+        if (!el) return null;
+        el.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
+        const r = el.getBoundingClientRect();
+        return { x: r.left + r.width / 2, y: r.top + r.height / 2, width: r.width, height: r.height };
+      })()`);
+      if (!rect || typeof rect.x !== "number") {
+        throw new Error(`No element matched CSS selector: ${target}`);
+      }
+      return { x: rect.x, y: rect.y };
+    }
+    throw new Error(`Invalid tab target (expected CSS selector or { x, y } viewport coords): ${JSON.stringify(target)}`);
+  }
+  async move(x, y) {
     this._runtime._checkCancel();
-    if (this.backend === "cdp" && this.wsUrl) {
-      const res = await cdpSend(this.wsUrl, "Page.captureScreenshot", { format: "png" });
+    if (!this._hasCdp()) {
+      throw new Error("tab.move() requires CDP (enable chrome://inspect/#remote-debugging or --remote-debugging-port=9222).");
+    }
+    await this._cdp("Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
+    return { ok: true, x, y, method: "cdp-background" };
+  }
+  async click(target, opts = {}) {
+    this._runtime._checkCancel();
+    if (!this._hasCdp()) {
+      if (typeof target === "string" && this.backend === "applescript") {
+        const selJson = JSON.stringify(target);
+        const ok = await this.eval(`(() => { const el = document.querySelector(${selJson}); if (!el) return false; el.click(); return true; })()`);
+        if (!ok) throw new Error(`No element matched CSS selector: ${target}`);
+        return { ok: true, selector: target, method: "applescript-dom" };
+      }
+      throw new Error(
+        `Zero-focus tab.click() requires CDP (enable chrome://inspect/#remote-debugging or --remote-debugging-port=9222; on macOS, CSS selector clicks also work after enabling Chrome's 'Allow JavaScript from Apple Events').`
+      );
+    }
+    const pt = await this._resolveViewportPoint(target);
+    const button = opts.button || "left";
+    const count = Math.max(1, Math.min(3, opts.count || 1));
+    const modifiers = buildModifierMask(opts.modifiers || []);
+    const buttonsMask = button === "right" ? 2 : button === "middle" ? 4 : 1;
+    await this._cdp("Input.dispatchMouseEvent", {
+      type: "mouseMoved",
+      x: pt.x,
+      y: pt.y,
+      modifiers
+    });
+    for (let c = 1; c <= count; c++) {
+      await this._cdp("Input.dispatchMouseEvent", {
+        type: "mousePressed",
+        x: pt.x,
+        y: pt.y,
+        button,
+        buttons: buttonsMask,
+        clickCount: c,
+        modifiers
+      });
+      await this._cdp("Input.dispatchMouseEvent", {
+        type: "mouseReleased",
+        x: pt.x,
+        y: pt.y,
+        button,
+        buttons: 0,
+        clickCount: c,
+        modifiers
+      });
+    }
+    return { ok: true, x: pt.x, y: pt.y, button, count, method: "cdp-background" };
+  }
+  async doubleClick(target, opts = {}) {
+    return this.click(target, { ...opts, count: 2 });
+  }
+  async rightClick(target, opts = {}) {
+    return this.click(target, { ...opts, button: "right" });
+  }
+  async scroll(dx = 0, dy = 300, opts = {}) {
+    this._runtime._checkCancel();
+    if (!this._hasCdp()) {
+      if (this.backend === "applescript") {
+        await this.eval(`window.scrollBy(${Number(dx) || 0}, ${Number(dy) || 0}); true;`);
+        return { ok: true, dx, dy, method: "applescript-dom" };
+      }
+      throw new Error("tab.scroll() requires CDP.");
+    }
+    const x = typeof opts.x === "number" ? opts.x : 400;
+    const y = typeof opts.y === "number" ? opts.y : 300;
+    await this._cdp("Input.dispatchMouseEvent", {
+      type: "mouseWheel",
+      x,
+      y,
+      deltaX: Number(dx) || 0,
+      deltaY: Number(dy) || 0
+    });
+    return { ok: true, x, y, dx, dy, method: "cdp-background" };
+  }
+  async press(key, opts = {}) {
+    this._runtime._checkCancel();
+    if (!this._hasCdp()) {
+      throw new Error("tab.press() requires CDP.");
+    }
+    const info = resolveCdpKey(key);
+    const modifiers = buildModifierMask(opts.modifiers || []);
+    const repeat = Math.max(1, Math.min(30, opts.repeat || 1));
+    for (let i = 0; i < repeat; i++) {
+      const downParams = {
+        type: info.text && modifiers === 0 ? "keyDown" : "rawKeyDown",
+        key: info.key,
+        code: info.code,
+        windowsVirtualKeyCode: info.vk,
+        nativeVirtualKeyCode: info.vk,
+        modifiers
+      };
+      if (info.text && modifiers === 0) {
+        downParams.text = info.text;
+        downParams.unmodifiedText = info.text;
+      }
+      await this._cdp("Input.dispatchKeyEvent", downParams);
+      await this._cdp("Input.dispatchKeyEvent", {
+        type: "keyUp",
+        key: info.key,
+        code: info.code,
+        windowsVirtualKeyCode: info.vk,
+        nativeVirtualKeyCode: info.vk,
+        modifiers
+      });
+    }
+    return { ok: true, key: info.key, modifiers: opts.modifiers || [], method: "cdp-background" };
+  }
+  async hotkey(combo) {
+    const parts = String(combo).split("+").map((p) => p.trim().toLowerCase()).filter(Boolean);
+    if (parts.length === 0) throw new Error(`Invalid hotkey: ${combo}`);
+    return this.press(parts[parts.length - 1], { modifiers: parts.slice(0, -1) });
+  }
+  async type(text, opts = {}) {
+    this._runtime._checkCancel();
+    const str = String(text ?? "");
+    if (!this._hasCdp()) {
+      if (opts.selector && this.backend === "applescript") {
+        const selJson = JSON.stringify(opts.selector);
+        const valJson = JSON.stringify(str);
+        const ok = await this.eval(`(() => {
+          const el = document.querySelector(${selJson});
+          if (!el) return false;
+          el.focus();
+          el.value = ${valJson};
+          el.dispatchEvent(new Event("input", { bubbles: true }));
+          el.dispatchEvent(new Event("change", { bubbles: true }));
+          return true;
+        })()`);
+        if (!ok) throw new Error(`No element matched CSS selector: ${opts.selector}`);
+        return { ok: true, length: str.length, method: "applescript-dom" };
+      }
+      throw new Error("Zero-focus tab.type() requires CDP (uses Input.insertText without touching clipboard or window focus).");
+    }
+    if (opts.selector) {
+      await this.click(opts.selector);
+    }
+    if (opts.clear) {
+      await this.press("a", { modifiers: [IS_MACOS2 ? "meta" : "ctrl"] });
+      await this.press("backspace");
+    }
+    const lines = str.split("\n");
+    for (let i = 0; i < lines.length; i++) {
+      if (lines[i].length > 0) {
+        await this._cdp("Input.insertText", { text: lines[i] });
+      }
+      if (i < lines.length - 1) {
+        await this.press("enter", { modifiers: opts.newlineShift ? ["shift"] : [] });
+      }
+    }
+    if (opts.submit) {
+      await this.press("enter");
+    }
+    return { ok: true, length: str.length, method: "cdp-background" };
+  }
+  async screenshot({ emit = true, fullPage = false } = {}) {
+    this._runtime._checkCancel();
+    if (this._hasCdp()) {
+      const res = await this._cdp("Page.captureScreenshot", {
+        format: "png",
+        fromSurface: true,
+        ...fullPage ? { captureBeyondViewport: true } : {}
+      });
       const out = { ok: true, backend: "cdp", base64: res.data, mimeType: "image/png" };
       if (emit) await this._runtime._emitImageInternal(out);
       return { ok: true, backend: "cdp", emitted: emit };
@@ -23428,11 +24029,18 @@ var TabHandle = class {
   }
   async close() {
     this._runtime._checkCancel();
-    if (this.backend === "cdp" && this.cdpPort) {
-      await fetch(`http://127.0.0.1:${this.cdpPort}/json/close/${this.id}`);
-      return { ok: true, closed: true };
+    if (this.backend === "cdp") {
+      if (this._cdpClient) {
+        await this._cdpClient.send("Target.closeTarget", { targetId: this.id });
+        return { ok: true, closed: true, backend: "cdp" };
+      }
+      if (this.cdpPort) {
+        await fetch(`http://127.0.0.1:${this.cdpPort}/json/close/${this.id}`);
+        return { ok: true, closed: true, backend: "cdp" };
+      }
     }
     if (IS_WINDOWS3 || this.backend === "window") {
+      this._assertForegroundAllowed("tab.close() via window fallback (enable browser CDP for background close)");
       const app = await this._getBrowserApp();
       await this._runtime._withForegroundRestore(
         { targetPid: app.pid, targetWindowId: this.windowId || void 0 },
@@ -23446,7 +24054,7 @@ var TabHandle = class {
     }
     const appName = appNameForBrowser(this.browser);
     await runOsascript(`tell application "${appName}" to close tab ${this.tabIndex} of window ${this.windowIndex}`);
-    return { ok: true, closed: true };
+    return { ok: true, closed: true, backend: "applescript" };
   }
 };
 var BrowserHandle = class {
@@ -23455,12 +24063,21 @@ var BrowserHandle = class {
     this.appName = BROWSER_APP_NAMES[this.name] || appNameForBrowser(this.name);
     this._runtime = runtime;
   }
-  async listTabs() {
+  async listTabs(opts = {}) {
     this._runtime._checkCancel();
-    const endpoints = await discoverAllCdpEndpoints();
+    const connectActivePort = opts.connectActivePort !== false && opts.backend !== "applescript";
+    const endpoints = await discoverAllCdpEndpoints({
+      connectActivePort,
+      forceRetry: Boolean(opts.forceRetry)
+    });
     const matching = endpoints.find((e) => e.browser === this.name) || (this.name === "chrome" ? endpoints[0] : null);
     if (matching && matching.targets.length > 0) {
       return matching.targets;
+    }
+    if (opts.backend === "cdp") {
+      throw new Error(
+        `No CDP endpoint available for ${this.appName}. Enable chrome://inspect/#remote-debugging (and approve Chrome's one-time prompt) or launch with --remote-debugging-port=9222.`
+      );
     }
     if (IS_MACOS2) {
       return listBrowserTabsAppleScript(this.name);
@@ -23471,8 +24088,8 @@ var BrowserHandle = class {
     }
     return [];
   }
-  async getTab(query) {
-    const tabs = await this.listTabs();
+  async getTab(query, opts = {}) {
+    const tabs = await this.listTabs(opts);
     let match = null;
     if (typeof query === "string") {
       match = tabs.find(
@@ -23496,40 +24113,72 @@ var BrowserHandle = class {
     this._runtime._checkCancel();
     const shouldActivate = opts.activate === true;
     const selectInWindow = opts.background === true ? false : opts.selectTab ?? shouldActivate;
-    const cdp = await discoverCdpTargets(this.name);
+    const targetUrl = String(url);
+    const cdp = await discoverCdpTargets(this.name, {
+      connectActivePort: opts.connectActivePort !== false && opts.backend !== "applescript",
+      forceRetry: Boolean(opts.forceRetry)
+    });
     if (cdp) {
-      let res = await fetch(`http://127.0.0.1:${cdp.port}/json/new?${encodeURIComponent(url)}`, { method: "PUT" });
-      if (!res.ok && res.status === 405) {
-        res = await fetch(`http://127.0.0.1:${cdp.port}/json/new?${encodeURIComponent(url)}`);
-      }
-      if (res.ok) {
-        const target = await res.json();
-        return new TabHandle(
-          {
-            id: target.id,
-            browser: cdp.browser,
-            title: target.title || "",
-            url: target.url || url,
-            wsUrl: target.webSocketDebuggerUrl || "",
-            cdpPort: cdp.port,
-            backend: "cdp"
-          },
-          this._runtime
-        );
+      if (cdp._cdpClient) {
+        const created = await cdp._cdpClient.send("Target.createTarget", {
+          url: targetUrl,
+          background: !shouldActivate && !selectInWindow
+        });
+        if (created?.targetId) {
+          return new TabHandle(
+            {
+              id: created.targetId,
+              browser: cdp.browser,
+              title: "",
+              url: targetUrl,
+              wsUrl: "",
+              cdpPort: cdp.port,
+              backend: "cdp",
+              _cdpClient: cdp._cdpClient
+            },
+            this._runtime
+          );
+        }
+      } else {
+        let res = await fetch(`http://127.0.0.1:${cdp.port}/json/new?${encodeURIComponent(targetUrl)}`, { method: "PUT" });
+        if (!res.ok && res.status === 405) {
+          res = await fetch(`http://127.0.0.1:${cdp.port}/json/new?${encodeURIComponent(targetUrl)}`);
+        }
+        if (res.ok) {
+          const target = await res.json();
+          return new TabHandle(
+            {
+              id: target.id,
+              browser: cdp.browser,
+              title: target.title || "",
+              url: target.url || targetUrl,
+              wsUrl: target.webSocketDebuggerUrl || "",
+              cdpPort: cdp.port,
+              backend: "cdp"
+            },
+            this._runtime
+          );
+        }
       }
     }
+    if (opts.backend === "cdp") {
+      throw new Error(`No CDP endpoint available for ${this.appName} to create a background tab.`);
+    }
     if (IS_WINDOWS3) {
+      if (typeof this._runtime?._assertForegroundAllowed === "function" && shouldActivate) {
+        this._runtime._assertForegroundAllowed("createTab({ activate: true })");
+      }
       const launchWinBrowser = async () => {
         const exe = findWindowsBrowserExe(this.name);
         try {
-          const child = spawn2(exe, [String(url)], {
+          const child = spawn2(exe, [targetUrl], {
             detached: true,
             stdio: "ignore",
             windowsHide: true
           });
           child.unref();
         } catch {
-          await this._runtime.open(String(url), { activate: shouldActivate });
+          await this._runtime.open(targetUrl, { activate: shouldActivate });
         }
         await this._runtime.sleep(800);
       };
@@ -23538,17 +24187,17 @@ var BrowserHandle = class {
       } else {
         await launchWinBrowser();
       }
-      const tabs = await this.listTabs();
+      const tabs = await this.listTabs({ connectActivePort: false });
       const matched = tabs[0] || {
         id: `win:${this.name}:${Date.now()}`,
         browser: this.name,
-        url: String(url),
+        url: targetUrl,
         title: "",
         backend: "window"
       };
-      return new TabHandle({ ...matched, url: String(url) }, this._runtime);
+      return new TabHandle({ ...matched, url: targetUrl }, this._runtime);
     }
-    const esc2 = escapeAppleScriptString(url);
+    const esc2 = escapeAppleScriptString(targetUrl);
     const script = this.name === "safari" ? `tell application "${this.appName}"
              if (count of windows) is 0 then make new document
              set newTab to make new tab at end of tabs of front window with properties {URL:"${esc2}"}
@@ -23570,7 +24219,7 @@ var BrowserHandle = class {
         browser: this.name,
         windowIndex: Number(wIdx),
         tabIndex: Number(tIdx),
-        url,
+        url: targetUrl,
         title: "",
         backend: "applescript"
       },
@@ -23580,6 +24229,23 @@ var BrowserHandle = class {
 };
 
 // cua-runtime.mjs
+var _clipboardLockTail = Promise.resolve();
+async function withClipboardLock(fn) {
+  const prev = _clipboardLockTail;
+  let release;
+  _clipboardLockTail = new Promise((r) => {
+    release = r;
+  });
+  await prev;
+  try {
+    return await fn();
+  } finally {
+    release();
+  }
+}
+function uniqueShotId() {
+  return `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+}
 var HELPER_NAME = IS_WINDOWS ? "WinCuaHelper" : "MacCuaHelper";
 var HELPER_BIN = path3.join(BIN_DIR, IS_WINDOWS ? "WinCuaHelper.exe" : "MacCuaHelper");
 var PERMISSIONS_PATH = path3.join(STATE_DIR, "permissions.json");
@@ -23839,8 +24505,10 @@ function normalizeBackgroundMode(val, fallback = "strict") {
 }
 function defaultRuntimeMode() {
   const rawBg = process.env.CUA_REPL_DEFAULT_BACKGROUND ?? process.env.MAC_CUA_DEFAULT_BACKGROUND;
+  const rawAllowFg = process.env.CUA_REPL_ALLOW_FOREGROUND ?? process.env.AGY_CUA_ALLOW_FOREGROUND;
   return {
     background: normalizeBackgroundMode(rawBg, "strict"),
+    allowForeground: parseBoolEnv(rawAllowFg, true),
     restoreFocus: parseBoolEnv(process.env.CUA_REPL_RESTORE_FOCUS, true),
     restoreCursor: parseBoolEnv(process.env.CUA_REPL_RESTORE_CURSOR, true)
   };
@@ -24277,24 +24945,26 @@ var AppHandle = class {
         await this._runtime.sleep(30);
       }
       if (opts.paste) {
-        const prevClip = await this._runtime.clipboard.read();
-        try {
-          await this._runtime.clipboard.write(str);
-          await this._runtime.sleep(60);
-          const pasteRes = await callHelper("input", { op: "key", key: "v", modifiers: [PRIMARY_MODIFIER], ...targetPayload });
-          await this._runtime.sleep(120);
-          if (opts.submit) {
-            await callHelper("input", { op: "key", key: "enter", ...targetPayload });
+        return withClipboardLock(async () => {
+          const prevClip = await this._runtime.clipboard.read();
+          try {
+            await this._runtime.clipboard.write(str);
+            await this._runtime.sleep(60);
+            const pasteRes = await callHelper("input", { op: "key", key: "v", modifiers: [PRIMARY_MODIFIER], ...targetPayload });
+            await this._runtime.sleep(120);
+            if (opts.submit) {
+              await callHelper("input", { op: "key", key: "enter", ...targetPayload });
+            }
+            const usedPid2 = strictBg || pasteRes?.delivery === "pid";
+            const method2 = usedPid2 ? IS_WINDOWS ? "paste-pid" : "paste-postToPid" : "paste";
+            appendHistory({ app: this.name, action: "type", length: str.length, submit: Boolean(opts.submit), method: method2, ms: Date.now() - t0, ok: pasteRes.ok });
+            if (!pasteRes.ok) throw new Error(pasteRes.error || "Paste failed");
+            return { ...pasteRes, method: method2, length: str.length };
+          } finally {
+            await this._runtime.clipboard.write(prevClip).catch(() => {
+            });
           }
-          const usedPid2 = strictBg || pasteRes?.delivery === "pid";
-          const method2 = usedPid2 ? IS_WINDOWS ? "paste-pid" : "paste-postToPid" : "paste";
-          appendHistory({ app: this.name, action: "type", length: str.length, submit: Boolean(opts.submit), method: method2, ms: Date.now() - t0, ok: pasteRes.ok });
-          if (!pasteRes.ok) throw new Error(pasteRes.error || "Paste failed");
-          return { ...pasteRes, method: method2, length: str.length };
-        } finally {
-          await this._runtime.clipboard.write(prevClip).catch(() => {
-          });
-        }
+        });
       }
       const res = await callHelper("input", { op: "type", text: str, delayMs: opts.delayMs ?? 8, ...targetPayload });
       if (opts.submit) {
@@ -24352,6 +25022,7 @@ var AppHandle = class {
   }
   async focus(winOpts = {}) {
     this._assertAllowed();
+    this._runtime._assertForegroundAllowed(`app.focus() on ${this.name}`);
     return callHelper("window-op", { pid: this.pid, op: "focus", ...winOpts });
   }
   async moveWindow(x, y, winOpts = {}) {
@@ -24380,7 +25051,7 @@ var AppHandle = class {
     ensureStateDir();
     fs3.mkdirSync(SCREENSHOTS_DIR, { recursive: true });
     pruneOldScreenshots(50);
-    const outPath = opts.savePath || path3.join(SCREENSHOTS_DIR, `app-${this.pid}-${Date.now()}.png`);
+    const outPath = opts.savePath || path3.join(SCREENSHOTS_DIR, `app-${this.pid}-${uniqueShotId()}.png`);
     let annotations = [];
     if (opts.annotate) {
       const mode = opts.annotate === "all" ? "all" : "actionable";
@@ -24511,8 +25182,15 @@ var CuaRuntime = class {
   }
   setMode(patch = {}) {
     if (patch && typeof patch === "object") {
+      if (patch.allowForeground !== void 0) {
+        this._mode.allowForeground = Boolean(patch.allowForeground);
+      }
       if (patch.background !== void 0) {
-        this._mode.background = normalizeBackgroundMode(patch.background, this._mode.background);
+        const nextBg = normalizeBackgroundMode(patch.background, this._mode.background);
+        if (nextBg !== "strict" && !this._mode.allowForeground) {
+          this._assertForegroundAllowed(`setMode({ background: "${nextBg}" })`);
+        }
+        this._mode.background = nextBg;
       }
       if (patch.restoreFocus !== void 0) {
         this._mode.restoreFocus = Boolean(patch.restoreFocus);
@@ -24523,7 +25201,21 @@ var CuaRuntime = class {
     }
     return this.getMode();
   }
+  _assertForegroundAllowed(actionName = "foreground input") {
+    if (!this._mode.allowForeground) {
+      const err = new Error(
+        `ERR_FOREGROUND_BLOCKED: '${actionName}' is blocked because allowForeground=false (zero-interruption mode). Use cua.getTab() CDP (tab.click/tab.type/tab.eval/tab.screenshot) for browsers, direct AX/UIA ref actions or strict background PID input for native apps, call cua.requestTakeover(reason) to ask the user, or call cua.setMode({ allowForeground: true }) only with explicit user approval.`
+      );
+      err.code = "ERR_FOREGROUND_BLOCKED";
+      throw err;
+    }
+  }
+  resetBrowserCdp() {
+    resetBrowserCdpCooldown();
+    return { ok: true, activePorts: getActivePortStatus() };
+  }
   async _withForegroundRestore(opts = {}, fn) {
+    this._assertForegroundAllowed(opts.actionName || "foreground input");
     if (this._restoreDepth > 0 || opts.keepFocus === true) {
       return fn();
     }
@@ -24576,6 +25268,7 @@ var CuaRuntime = class {
   }
   async withForeground(fn, opts = {}) {
     if (typeof fn !== "function") throw new Error("withForeground(fn, opts) requires a callback function.");
+    this._assertForegroundAllowed("cua.withForeground()");
     const prevBg = this._mode.background;
     this._mode.background = opts.background ? normalizeBackgroundMode(opts.background, "foreground") : "foreground";
     try {
@@ -24635,15 +25328,26 @@ var CuaRuntime = class {
       const winDesc = (a.windows || []).slice(0, 3).map((w) => `"${w.title || "(untitled)"}"#${w.windowId}`).join(", ");
       lines.push(`- ${a.name} (pid=${a.pid}, bundle=${a.bundleId || "n/a"}${a.active ? ", ACTIVE" : ""})${winDesc ? ` :: ${winDesc}` : ""}`);
     }
+    const activePorts = getActivePortStatus();
     if (browserTabs.length > 0) {
       lines.push("", `Browser Tabs (${browserTabs.length}):`);
       for (const t of browserTabs.slice(0, 30)) {
         lines.push(`- [${t.browser}/${t.backend}] id=${t.id} "${t.title}" (${t.url})`);
       }
     }
+    const pendingPorts = activePorts.filter((p) => !p.connected);
+    if (pendingPorts.length > 0) {
+      lines.push(
+        "",
+        `Zero-Focus Browser CDP Ready (DevToolsActivePort): ${pendingPorts.map((p) => `${p.browser}:${p.port}`).join(", ")} \u2014 call cua.getTab(...) or cua.createBrowserTab(...) to attach persistent CDP (user approves Chrome's one-time prompt if shown).`
+      );
+    }
+    lines.push("", `Mode: ${JSON.stringify(this._mode)}`);
     if (!opts.quiet) this._writeInternal(lines.join("\n"));
     return {
       ...st,
+      mode: this.getMode(),
+      activePorts,
       browserTabs
     };
   }
@@ -24661,6 +25365,7 @@ var CuaRuntime = class {
       found = apps.find((a) => a.name.toLowerCase() === needle || a.name.toLowerCase() === needleBase) || apps.find((a) => (a.bundleId || "").toLowerCase() === needle || (a.bundleId || "").toLowerCase() === `${needleBase}.exe`) || apps.find((a) => (a.path || "").toLowerCase() === needle) || apps.find((a) => a.name.toLowerCase().includes(needleBase)) || apps.find((a) => (a.bundleId || "").toLowerCase().includes(needleBase)) || apps.find((a) => (a.windows || []).some((w) => (w.title || "").toLowerCase().includes(needle)));
     }
     if (!found && opts.launch !== false && typeof target === "string") {
+      if (opts.activate === true) this._assertForegroundAllowed(`getApp("${target}", { activate: true })`);
       const launched = await callHelper("app-op", { op: "launch", target, activate: Boolean(opts.activate) });
       if (!launched.ok) {
         throw new Error(`App '${target}' is not running and could not be launched: ${launched.error}`);
@@ -24704,6 +25409,7 @@ var CuaRuntime = class {
   }
   async launchApp(target, opts = {}) {
     this._checkCancel();
+    if (opts.activate === true) this._assertForegroundAllowed(`launchApp("${target}", { activate: true })`);
     const res = await callHelper("app-op", { op: "launch", target, activate: Boolean(opts.activate) });
     if (!res.ok) throw new Error(res.error || `Failed to launch ${target}`);
     appendHistory({ app: res.name, action: "launch", ok: true });
@@ -24718,6 +25424,7 @@ var CuaRuntime = class {
   }
   async open(target, opts = {}) {
     this._checkCancel();
+    if (opts.activate === true) this._assertForegroundAllowed(`open("${target}", { activate: true })`);
     const res = await callHelper("app-op", { op: "open", target: String(target), activate: Boolean(opts.activate) });
     appendHistory({ action: "open", target: String(target), activate: Boolean(opts.activate), ok: res.ok });
     return res;
@@ -24727,7 +25434,7 @@ var CuaRuntime = class {
     ensureStateDir();
     fs3.mkdirSync(SCREENSHOTS_DIR, { recursive: true });
     pruneOldScreenshots(50);
-    const outPath = opts.savePath || path3.join(SCREENSHOTS_DIR, `display-${Date.now()}.png`);
+    const outPath = opts.savePath || path3.join(SCREENSHOTS_DIR, `display-${uniqueShotId()}.png`);
     const res = await callHelper("screenshot", {
       mode: "display",
       displayIndex: opts.displayIndex ?? 0,
@@ -24764,22 +25471,23 @@ var CuaRuntime = class {
     this._checkCancel();
     const name = normalizeBrowserName(typeof opts === "string" ? opts : opts.name || opts.browser || "chrome");
     const handle = new BrowserHandle(name, this);
-    const tabs = await handle.listTabs();
+    const tabOpts = typeof opts === "object" && opts ? opts : {};
+    const tabs = await handle.listTabs(tabOpts);
     const out = [];
-    if (!this._docsShown.browser && !opts.quiet) {
+    if (!this._docsShown.browser && !tabOpts.quiet) {
       this._docsShown.browser = true;
       out.push(DOC_BROWSER, "", "---");
     }
     out.push(`Browser: ${handle.appName} (${tabs.length} tabs)`);
     for (const t of tabs.slice(0, 20)) {
-      out.push(`- id=${t.id} "${t.title}" (${t.url})`);
+      out.push(`- [${t.backend}] id=${t.id} "${t.title}" (${t.url})`);
     }
-    if (!opts.quiet) this._writeInternal(out.join("\n"));
+    if (!tabOpts.quiet) this._writeInternal(out.join("\n"));
     return handle;
   }
   async getTab(query, opts = {}) {
-    const browser = await this.getBrowser({ name: opts.browser || "chrome", quiet: true });
-    const tab = await browser.getTab(query);
+    const browser = new BrowserHandle(opts.browser || "chrome", this);
+    const tab = await browser.getTab(query, opts);
     const out = [];
     if (!this._docsShown.browser && !opts.quiet) {
       this._docsShown.browser = true;
@@ -24790,7 +25498,7 @@ var CuaRuntime = class {
     return tab;
   }
   async createBrowserTab(browserName, url, opts = {}) {
-    const browser = await this.getBrowser({ name: browserName || "chrome", quiet: true });
+    const browser = new BrowserHandle(browserName || "chrome", this);
     const tab = await browser.createTab(url, opts);
     const out = [];
     if (!this._docsShown.browser && !opts.quiet) {
@@ -24836,6 +25544,8 @@ Control has been returned to the user and the CUA overlay is hidden. Ask the use
 };
 
 // index.mjs
+var execBufferStore = new AsyncLocalStorage();
+var activeExecutions = 0;
 var OUTPUT_CHAR_LIMIT = Number(
   process.env.CUA_REPL_OUTPUT_CHAR_LIMIT || process.env.MAC_CUA_OUTPUT_CHAR_LIMIT || 65e3
 );
@@ -24931,15 +25641,17 @@ function formatValue(val) {
   }
 }
 var PersistentReplSession = class {
-  constructor() {
+  constructor(sessionId = "default") {
+    this.sessionId = sessionId;
     this.reset();
   }
   reset() {
     this._currentTexts = [];
     this._currentImages = [];
+    const activeBuf = () => execBufferStore.getStore() || { texts: this._currentTexts, images: this._currentImages };
     this._sink = {
       write: (val) => {
-        this._currentTexts.push(formatValue(val));
+        activeBuf().texts.push(formatValue(val));
       },
       emitImage: async (img) => {
         let base642 = null;
@@ -24964,7 +25676,7 @@ var PersistentReplSession = class {
         if (!base642) {
           throw new Error("nodeRepl.emitImage() requires a file path, Buffer, base64 string, or screenshot() result.");
         }
-        this._currentImages.push({ type: "image", data: base642, mimeType });
+        activeBuf().images.push({ type: "image", data: base642, mimeType });
       }
     };
     this.cua = new CuaRuntime(this._sink);
@@ -24994,60 +25706,80 @@ var PersistentReplSession = class {
     this.context.globalThis = this.context;
   }
   async execute(code, title = "") {
-    this._currentTexts = [];
-    this._currentImages = [];
-    this.context.__cuaLastValue = void 0;
-    clearCancelFlag();
-    await notifySessionStart(title || "Running computer-use script");
-    const transformed = transformForPersistentAsyncRepl(code);
-    let lastVal;
-    let execError = null;
-    try {
-      const script = new vm.Script(transformed, { filename: "computer-use-repl.js" });
-      const promise = script.runInContext(this.context);
-      lastVal = await Promise.race([
-        promise,
-        new Promise(
-          (_, reject) => setTimeout(() => reject(new Error(`Execution timed out after ${DEFAULT_EXEC_TIMEOUT_MS}ms`)), DEFAULT_EXEC_TIMEOUT_MS)
-        )
-      ]);
-    } catch (err) {
-      execError = err;
-    }
-    if (!execError && this._currentTexts.length === 0 && lastVal !== void 0 && typeof lastVal !== "function") {
-      if (lastVal && lastVal._runtime && lastVal.pid) {
-        this._currentTexts.push(`AppHandle(${lastVal.name}, pid=${lastVal.pid})`);
-      } else if (lastVal && lastVal._app && lastVal.ref) {
-        this._currentTexts.push(
-          `ElementHandle(${lastVal.ref}, role=${lastVal.role}, title=${JSON.stringify(lastVal.title)})`
-        );
-      } else {
-        this._currentTexts.push(formatValue(lastVal));
+    const buf = { texts: [], images: [] };
+    return execBufferStore.run(buf, async () => {
+      this.context.__cuaLastValue = void 0;
+      if (activeExecutions === 0) {
+        clearCancelFlag();
       }
-    }
-    if (execError) {
-      const msg = execError.stack || execError.message || String(execError);
-      this._currentTexts.push(`Error: ${msg}`);
-    }
-    let combinedText = this._currentTexts.join("\n\n");
-    if (combinedText.length > OUTPUT_CHAR_LIMIT) {
-      combinedText = combinedText.slice(0, OUTPUT_CHAR_LIMIT) + `
+      activeExecutions += 1;
+      await notifySessionStart(title || `Running computer-use script (${this.sessionId})`);
+      let lastVal;
+      let execError = null;
+      let timeoutHandle = null;
+      try {
+        const transformed = transformForPersistentAsyncRepl(code);
+        const script = new vm.Script(transformed, { filename: `computer-use-repl-${this.sessionId}.js` });
+        const promise = script.runInContext(this.context);
+        lastVal = await Promise.race([
+          promise,
+          new Promise((_, reject) => {
+            timeoutHandle = setTimeout(
+              () => reject(new Error(`Execution timed out after ${DEFAULT_EXEC_TIMEOUT_MS}ms`)),
+              DEFAULT_EXEC_TIMEOUT_MS
+            );
+          })
+        ]);
+      } catch (err) {
+        execError = err;
+      } finally {
+        if (timeoutHandle) clearTimeout(timeoutHandle);
+        activeExecutions = Math.max(0, activeExecutions - 1);
+      }
+      if (!execError && buf.texts.length === 0 && lastVal !== void 0 && typeof lastVal !== "function") {
+        if (lastVal && lastVal._runtime && lastVal.pid) {
+          buf.texts.push(`AppHandle(${lastVal.name}, pid=${lastVal.pid})`);
+        } else if (lastVal && lastVal._app && lastVal.ref) {
+          buf.texts.push(
+            `ElementHandle(${lastVal.ref}, role=${lastVal.role}, title=${JSON.stringify(lastVal.title)})`
+          );
+        } else {
+          buf.texts.push(formatValue(lastVal));
+        }
+      }
+      if (execError) {
+        const msg = execError.stack || execError.message || String(execError);
+        buf.texts.push(`Error: ${msg}`);
+      }
+      let combinedText = buf.texts.join("\n\n");
+      if (combinedText.length > OUTPUT_CHAR_LIMIT) {
+        combinedText = combinedText.slice(0, OUTPUT_CHAR_LIMIT) + `
 
 ...[truncated at ${OUTPUT_CHAR_LIMIT} chars; filter with app.find(...) or nodeRepl.write(...)]`;
-    }
-    if (!combinedText && this._currentImages.length === 0) {
-      combinedText = "(ok)";
-    }
-    const content = [];
-    if (combinedText) content.push({ type: "text", text: combinedText });
-    for (const img of this._currentImages) content.push(img);
-    return {
-      content,
-      isError: Boolean(execError)
-    };
+      }
+      if (!combinedText && buf.images.length === 0) {
+        combinedText = "(ok)";
+      }
+      const content = [];
+      if (combinedText) content.push({ type: "text", text: combinedText });
+      for (const img of buf.images) content.push(img);
+      return {
+        content,
+        isError: Boolean(execError)
+      };
+    });
   }
 };
-var session = new PersistentReplSession();
+var sessions = /* @__PURE__ */ new Map();
+function getSession(rawId) {
+  const id = String(rawId || "default").trim() || "default";
+  let s = sessions.get(id);
+  if (!s) {
+    s = new PersistentReplSession(id);
+    sessions.set(id, s);
+  }
+  return s;
+}
 var JS_TOOL_DESCRIPTION = `Control native desktop apps on macOS and Windows (and optionally browser tabs) via a persistent JavaScript REPL using the initialized \`cua\` API. Prefer purpose-built skills, APIs, or CLIs when available; for pure web browsing prefer your host's built-in browser tool.
 
 On the first invocation of \`js\`, or after \`js_reset\`, execute exactly one entry point call below (optionally assigning it to a variable) before doing anything else. The result returns documentation and initial UI state:
@@ -25065,7 +25797,7 @@ Use \`nodeRepl.write(value)\` to emit extra text and \`await nodeRepl.emitImage(
 If context was compacted mid-task, call \`await cua.rewriteDocumentation()\`.
 For required manual user steps (login, 2FA, CAPTCHA, payment), call \`await cua.requestTakeover(reason)\` and wait for the user.`;
 var server = new Server(
-  { name: "computer-use-repl", version: "1.1.2" },
+  { name: "computer-use-repl", version: "1.1.3" },
   { capabilities: { tools: {} } }
 );
 server.setRequestHandler(ListToolsRequestSchema, async () => ({
@@ -25083,6 +25815,10 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
           title: {
             type: "string",
             description: "Short user-facing present-progressive summary of what this code block is doing (e.g. 'Inspecting Notes window')."
+          },
+          sessionId: {
+            type: "string",
+            description: "Optional isolated REPL session ID so multiple parallel conversations/agents do not share JS variables."
           }
         },
         required: ["code"]
@@ -25090,19 +25826,25 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
     },
     {
       name: "js_reset",
-      description: "Reset the persistent computer-use-repl JavaScript session. Discards JS bindings and progressive doc state without closing apps or windows.",
+      description: "Reset a persistent computer-use-repl JavaScript session. Discards JS bindings and progressive doc state without closing apps or windows.",
       inputSchema: {
         type: "object",
-        properties: {}
+        properties: {
+          sessionId: {
+            type: "string",
+            description: "Optional session ID to reset (defaults to 'default'; pass '*' to reset all sessions)."
+          }
+        }
       }
     },
     {
       name: "turn_ended",
-      description: "Clean up active computer-use overlay, agent cursor, and Esc cancel monitor at the end of a turn.",
+      description: "Clean up active computer-use overlay, agent cursor, and Esc cancel monitor at the end of a turn (kept active if another parallel session is still running).",
       inputSchema: {
         type: "object",
         properties: {
-          reason: { type: "string" }
+          reason: { type: "string" },
+          sessionId: { type: "string" }
         }
       }
     }
@@ -25111,16 +25853,27 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
 server.setRequestHandler(CallToolRequestSchema, async (request) => {
   const { name, arguments: args = {} } = request.params;
   if (name === "js") {
-    return session.execute(String(args.code || ""), String(args.title || ""));
+    const s = getSession(args.sessionId);
+    return s.execute(String(args.code || ""), String(args.title || ""));
   }
   if (name === "js_reset") {
-    session.reset();
-    await notifyTurnEnded();
-    return { content: [{ type: "text", text: "computer-use-repl session reset." }] };
+    if (args.sessionId === "*") {
+      for (const s of sessions.values()) s.reset();
+      sessions.clear();
+    } else {
+      getSession(args.sessionId).reset();
+    }
+    if (activeExecutions === 0) {
+      await notifyTurnEnded();
+    }
+    return { content: [{ type: "text", text: `computer-use-repl session reset (${args.sessionId || "default"}).` }] };
   }
   if (name === "turn_ended") {
-    await notifyTurnEnded();
-    return { content: [{ type: "text", text: "Turn ended; overlay and Esc monitor deactivated." }] };
+    if (activeExecutions === 0) {
+      await notifyTurnEnded();
+      return { content: [{ type: "text", text: "Turn ended; overlay and Esc monitor deactivated." }] };
+    }
+    return { content: [{ type: "text", text: `Turn ended; overlay kept active for ${activeExecutions} other running session(s).` }] };
   }
   return {
     content: [{ type: "text", text: `Unknown tool: ${name}` }],
@@ -25128,10 +25881,12 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
   };
 });
 process.on("SIGINT", async () => {
+  closeAllBrowserCdpClients();
   await notifyTurnEnded();
   process.exit(0);
 });
 process.on("SIGTERM", async () => {
+  closeAllBrowserCdpClients();
   await notifyTurnEnded();
   process.exit(0);
 });

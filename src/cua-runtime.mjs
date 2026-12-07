@@ -13,7 +13,30 @@ import {
   notifyTurnEnded
 } from "./guardian-client.mjs";
 import { DOC_STATE, DOC_APP, DOC_BROWSER, DOC_FULL } from "./docs-templates.mjs";
-import { BrowserHandle, listAllBrowserTabs, normalizeBrowserName } from "./browser-bridge.mjs";
+import {
+  BrowserHandle,
+  listAllBrowserTabs,
+  normalizeBrowserName,
+  getActivePortStatus,
+  resetBrowserCdpCooldown
+} from "./browser-bridge.mjs";
+
+let _clipboardLockTail = Promise.resolve();
+async function withClipboardLock(fn) {
+  const prev = _clipboardLockTail;
+  let release;
+  _clipboardLockTail = new Promise((r) => { release = r; });
+  await prev;
+  try {
+    return await fn();
+  } finally {
+    release();
+  }
+}
+
+function uniqueShotId() {
+  return `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+}
 
 export const HELPER_NAME = IS_WINDOWS ? "WinCuaHelper" : "MacCuaHelper";
 export const HELPER_BIN = path.join(BIN_DIR, IS_WINDOWS ? "WinCuaHelper.exe" : "MacCuaHelper");
@@ -289,8 +312,10 @@ function normalizeBackgroundMode(val, fallback = "strict") {
 
 function defaultRuntimeMode() {
   const rawBg = process.env.CUA_REPL_DEFAULT_BACKGROUND ?? process.env.MAC_CUA_DEFAULT_BACKGROUND;
+  const rawAllowFg = process.env.CUA_REPL_ALLOW_FOREGROUND ?? process.env.AGY_CUA_ALLOW_FOREGROUND;
   return {
     background: normalizeBackgroundMode(rawBg, "strict"),
+    allowForeground: parseBoolEnv(rawAllowFg, true),
     restoreFocus: parseBoolEnv(process.env.CUA_REPL_RESTORE_FOCUS, true),
     restoreCursor: parseBoolEnv(process.env.CUA_REPL_RESTORE_CURSOR, true)
   };
@@ -801,23 +826,25 @@ export class AppHandle {
       }
 
       if (opts.paste) {
-        const prevClip = await this._runtime.clipboard.read();
-        try {
-          await this._runtime.clipboard.write(str);
-          await this._runtime.sleep(60);
-          const pasteRes = await callHelper("input", { op: "key", key: "v", modifiers: [PRIMARY_MODIFIER], ...targetPayload });
-          await this._runtime.sleep(120);
-          if (opts.submit) {
-            await callHelper("input", { op: "key", key: "enter", ...targetPayload });
+        return withClipboardLock(async () => {
+          const prevClip = await this._runtime.clipboard.read();
+          try {
+            await this._runtime.clipboard.write(str);
+            await this._runtime.sleep(60);
+            const pasteRes = await callHelper("input", { op: "key", key: "v", modifiers: [PRIMARY_MODIFIER], ...targetPayload });
+            await this._runtime.sleep(120);
+            if (opts.submit) {
+              await callHelper("input", { op: "key", key: "enter", ...targetPayload });
+            }
+            const usedPid = strictBg || pasteRes?.delivery === "pid";
+            const method = usedPid ? (IS_WINDOWS ? "paste-pid" : "paste-postToPid") : "paste";
+            appendHistory({ app: this.name, action: "type", length: str.length, submit: Boolean(opts.submit), method, ms: Date.now() - t0, ok: pasteRes.ok });
+            if (!pasteRes.ok) throw new Error(pasteRes.error || "Paste failed");
+            return { ...pasteRes, method, length: str.length };
+          } finally {
+            await this._runtime.clipboard.write(prevClip).catch(() => {});
           }
-          const usedPid = strictBg || pasteRes?.delivery === "pid";
-          const method = usedPid ? (IS_WINDOWS ? "paste-pid" : "paste-postToPid") : "paste";
-          appendHistory({ app: this.name, action: "type", length: str.length, submit: Boolean(opts.submit), method, ms: Date.now() - t0, ok: pasteRes.ok });
-          if (!pasteRes.ok) throw new Error(pasteRes.error || "Paste failed");
-          return { ...pasteRes, method, length: str.length };
-        } finally {
-          await this._runtime.clipboard.write(prevClip).catch(() => {});
-        }
+        });
       }
 
       const res = await callHelper("input", { op: "type", text: str, delayMs: opts.delayMs ?? 8, ...targetPayload });
@@ -890,6 +917,7 @@ export class AppHandle {
 
   async focus(winOpts = {}) {
     this._assertAllowed();
+    this._runtime._assertForegroundAllowed(`app.focus() on ${this.name}`);
     return callHelper("window-op", { pid: this.pid, op: "focus", ...winOpts });
   }
 
@@ -925,7 +953,7 @@ export class AppHandle {
     fs.mkdirSync(SCREENSHOTS_DIR, { recursive: true });
     pruneOldScreenshots(50);
 
-    const outPath = opts.savePath || path.join(SCREENSHOTS_DIR, `app-${this.pid}-${Date.now()}.png`);
+    const outPath = opts.savePath || path.join(SCREENSHOTS_DIR, `app-${this.pid}-${uniqueShotId()}.png`);
     let annotations = [];
     if (opts.annotate) {
       const mode = opts.annotate === "all" ? "all" : "actionable";
@@ -1065,8 +1093,15 @@ export class CuaRuntime {
 
   setMode(patch = {}) {
     if (patch && typeof patch === "object") {
+      if (patch.allowForeground !== undefined) {
+        this._mode.allowForeground = Boolean(patch.allowForeground);
+      }
       if (patch.background !== undefined) {
-        this._mode.background = normalizeBackgroundMode(patch.background, this._mode.background);
+        const nextBg = normalizeBackgroundMode(patch.background, this._mode.background);
+        if (nextBg !== "strict" && !this._mode.allowForeground) {
+          this._assertForegroundAllowed(`setMode({ background: "${nextBg}" })`);
+        }
+        this._mode.background = nextBg;
       }
       if (patch.restoreFocus !== undefined) {
         this._mode.restoreFocus = Boolean(patch.restoreFocus);
@@ -1078,7 +1113,25 @@ export class CuaRuntime {
     return this.getMode();
   }
 
+  _assertForegroundAllowed(actionName = "foreground input") {
+    if (!this._mode.allowForeground) {
+      const err = new Error(
+        `ERR_FOREGROUND_BLOCKED: '${actionName}' is blocked because allowForeground=false (zero-interruption mode). ` +
+          `Use cua.getTab() CDP (tab.click/tab.type/tab.eval/tab.screenshot) for browsers, direct AX/UIA ref actions or strict background PID input for native apps, ` +
+          `call cua.requestTakeover(reason) to ask the user, or call cua.setMode({ allowForeground: true }) only with explicit user approval.`
+      );
+      err.code = "ERR_FOREGROUND_BLOCKED";
+      throw err;
+    }
+  }
+
+  resetBrowserCdp() {
+    resetBrowserCdpCooldown();
+    return { ok: true, activePorts: getActivePortStatus() };
+  }
+
   async _withForegroundRestore(opts = {}, fn) {
+    this._assertForegroundAllowed(opts.actionName || "foreground input");
     if (this._restoreDepth > 0 || opts.keepFocus === true) {
       return fn();
     }
@@ -1134,6 +1187,7 @@ export class CuaRuntime {
 
   async withForeground(fn, opts = {}) {
     if (typeof fn !== "function") throw new Error("withForeground(fn, opts) requires a callback function.");
+    this._assertForegroundAllowed("cua.withForeground()");
     const prevBg = this._mode.background;
     this._mode.background = opts.background ? normalizeBackgroundMode(opts.background, "foreground") : "foreground";
     try {
@@ -1208,17 +1262,28 @@ export class CuaRuntime {
       lines.push(`- ${a.name} (pid=${a.pid}, bundle=${a.bundleId || "n/a"}${a.active ? ", ACTIVE" : ""})${winDesc ? ` :: ${winDesc}` : ""}`);
     }
 
+    const activePorts = getActivePortStatus();
     if (browserTabs.length > 0) {
       lines.push("", `Browser Tabs (${browserTabs.length}):`);
       for (const t of browserTabs.slice(0, 30)) {
         lines.push(`- [${t.browser}/${t.backend}] id=${t.id} "${t.title}" (${t.url})`);
       }
     }
+    const pendingPorts = activePorts.filter((p) => !p.connected);
+    if (pendingPorts.length > 0) {
+      lines.push(
+        "",
+        `Zero-Focus Browser CDP Ready (DevToolsActivePort): ${pendingPorts.map((p) => `${p.browser}:${p.port}`).join(", ")} — call cua.getTab(...) or cua.createBrowserTab(...) to attach persistent CDP (user approves Chrome's one-time prompt if shown).`
+      );
+    }
+    lines.push("", `Mode: ${JSON.stringify(this._mode)}`);
 
     if (!opts.quiet) this._writeInternal(lines.join("\n"));
 
     return {
       ...st,
+      mode: this.getMode(),
+      activePorts,
       browserTabs
     };
   }
@@ -1246,6 +1311,7 @@ export class CuaRuntime {
     }
 
     if (!found && opts.launch !== false && typeof target === "string") {
+      if (opts.activate === true) this._assertForegroundAllowed(`getApp("${target}", { activate: true })`);
       const launched = await callHelper("app-op", { op: "launch", target, activate: Boolean(opts.activate) });
       if (!launched.ok) {
         throw new Error(`App '${target}' is not running and could not be launched: ${launched.error}`);
@@ -1297,6 +1363,7 @@ export class CuaRuntime {
 
   async launchApp(target, opts = {}) {
     this._checkCancel();
+    if (opts.activate === true) this._assertForegroundAllowed(`launchApp("${target}", { activate: true })`);
     const res = await callHelper("app-op", { op: "launch", target, activate: Boolean(opts.activate) });
     if (!res.ok) throw new Error(res.error || `Failed to launch ${target}`);
     appendHistory({ app: res.name, action: "launch", ok: true });
@@ -1313,6 +1380,7 @@ export class CuaRuntime {
 
   async open(target, opts = {}) {
     this._checkCancel();
+    if (opts.activate === true) this._assertForegroundAllowed(`open("${target}", { activate: true })`);
     const res = await callHelper("app-op", { op: "open", target: String(target), activate: Boolean(opts.activate) });
     appendHistory({ action: "open", target: String(target), activate: Boolean(opts.activate), ok: res.ok });
     return res;
@@ -1324,7 +1392,7 @@ export class CuaRuntime {
     fs.mkdirSync(SCREENSHOTS_DIR, { recursive: true });
     pruneOldScreenshots(50);
 
-    const outPath = opts.savePath || path.join(SCREENSHOTS_DIR, `display-${Date.now()}.png`);
+    const outPath = opts.savePath || path.join(SCREENSHOTS_DIR, `display-${uniqueShotId()}.png`);
     const res = await callHelper("screenshot", {
       mode: "display",
       displayIndex: opts.displayIndex ?? 0,
@@ -1363,23 +1431,24 @@ export class CuaRuntime {
     this._checkCancel();
     const name = normalizeBrowserName(typeof opts === "string" ? opts : opts.name || opts.browser || "chrome");
     const handle = new BrowserHandle(name, this);
-    const tabs = await handle.listTabs();
+    const tabOpts = typeof opts === "object" && opts ? opts : {};
+    const tabs = await handle.listTabs(tabOpts);
     const out = [];
-    if (!this._docsShown.browser && !opts.quiet) {
+    if (!this._docsShown.browser && !tabOpts.quiet) {
       this._docsShown.browser = true;
       out.push(DOC_BROWSER, "", "---");
     }
     out.push(`Browser: ${handle.appName} (${tabs.length} tabs)`);
     for (const t of tabs.slice(0, 20)) {
-      out.push(`- id=${t.id} "${t.title}" (${t.url})`);
+      out.push(`- [${t.backend}] id=${t.id} "${t.title}" (${t.url})`);
     }
-    if (!opts.quiet) this._writeInternal(out.join("\n"));
+    if (!tabOpts.quiet) this._writeInternal(out.join("\n"));
     return handle;
   }
 
   async getTab(query, opts = {}) {
-    const browser = await this.getBrowser({ name: opts.browser || "chrome", quiet: true });
-    const tab = await browser.getTab(query);
+    const browser = new BrowserHandle(opts.browser || "chrome", this);
+    const tab = await browser.getTab(query, opts);
     const out = [];
     if (!this._docsShown.browser && !opts.quiet) {
       this._docsShown.browser = true;
@@ -1391,7 +1460,7 @@ export class CuaRuntime {
   }
 
   async createBrowserTab(browserName, url, opts = {}) {
-    const browser = await this.getBrowser({ name: browserName || "chrome", quiet: true });
+    const browser = new BrowserHandle(browserName || "chrome", this);
     const tab = await browser.createTab(url, opts);
     const out = [];
     if (!this._docsShown.browser && !opts.quiet) {

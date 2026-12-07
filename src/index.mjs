@@ -2,16 +2,21 @@
 import vm from "node:vm";
 import fs from "node:fs";
 import util from "node:util";
+import { AsyncLocalStorage } from "node:async_hooks";
 import * as acorn from "acorn";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import { CuaRuntime } from "./cua-runtime.mjs";
+import { closeAllBrowserCdpClients } from "./browser-bridge.mjs";
 import {
   notifySessionStart,
   notifyTurnEnded,
   clearCancelFlag
 } from "./guardian-client.mjs";
+
+const execBufferStore = new AsyncLocalStorage();
+let activeExecutions = 0;
 
 const OUTPUT_CHAR_LIMIT = Number(
   process.env.CUA_REPL_OUTPUT_CHAR_LIMIT || process.env.MAC_CUA_OUTPUT_CHAR_LIMIT || 65000
@@ -133,16 +138,18 @@ function formatValue(val) {
 }
 
 class PersistentReplSession {
-  constructor() {
+  constructor(sessionId = "default") {
+    this.sessionId = sessionId;
     this.reset();
   }
 
   reset() {
     this._currentTexts = [];
     this._currentImages = [];
+    const activeBuf = () => execBufferStore.getStore() || { texts: this._currentTexts, images: this._currentImages };
     this._sink = {
       write: (val) => {
-        this._currentTexts.push(formatValue(val));
+        activeBuf().texts.push(formatValue(val));
       },
       emitImage: async (img) => {
         let base64 = null;
@@ -167,7 +174,7 @@ class PersistentReplSession {
         if (!base64) {
           throw new Error("nodeRepl.emitImage() requires a file path, Buffer, base64 string, or screenshot() result.");
         }
-        this._currentImages.push({ type: "image", data: base64, mimeType });
+        activeBuf().images.push({ type: "image", data: base64, mimeType });
       }
     };
 
@@ -202,76 +209,94 @@ class PersistentReplSession {
   }
 
   async execute(code, title = "") {
-    this._currentTexts = [];
-    this._currentImages = [];
-    this.context.__cuaLastValue = undefined;
-
-    clearCancelFlag();
-    await notifySessionStart(title || "Running computer-use script");
-
-    const transformed = transformForPersistentAsyncRepl(code);
-
-    let lastVal;
-    let execError = null;
-    try {
-      const script = new vm.Script(transformed, { filename: "computer-use-repl.js" });
-      const promise = script.runInContext(this.context);
-      lastVal = await Promise.race([
-        promise,
-        new Promise((_, reject) =>
-          setTimeout(() => reject(new Error(`Execution timed out after ${DEFAULT_EXEC_TIMEOUT_MS}ms`)), DEFAULT_EXEC_TIMEOUT_MS)
-        )
-      ]);
-    } catch (err) {
-      execError = err;
-    }
-
-    // If nothing was written explicitly and a trailing expression returned a useful value, show it
-    if (
-      !execError &&
-      this._currentTexts.length === 0 &&
-      lastVal !== undefined &&
-      typeof lastVal !== "function"
-    ) {
-      // Avoid dumping huge AppHandle/ElementHandle internal cycles
-      if (lastVal && lastVal._runtime && lastVal.pid) {
-        this._currentTexts.push(`AppHandle(${lastVal.name}, pid=${lastVal.pid})`);
-      } else if (lastVal && lastVal._app && lastVal.ref) {
-        this._currentTexts.push(
-          `ElementHandle(${lastVal.ref}, role=${lastVal.role}, title=${JSON.stringify(lastVal.title)})`
-        );
-      } else {
-        this._currentTexts.push(formatValue(lastVal));
+    const buf = { texts: [], images: [] };
+    return execBufferStore.run(buf, async () => {
+      this.context.__cuaLastValue = undefined;
+      if (activeExecutions === 0) {
+        clearCancelFlag();
       }
-    }
+      activeExecutions += 1;
+      await notifySessionStart(title || `Running computer-use script (${this.sessionId})`);
 
-    if (execError) {
-      const msg = execError.stack || execError.message || String(execError);
-      this._currentTexts.push(`Error: ${msg}`);
-    }
+      let lastVal;
+      let execError = null;
+      let timeoutHandle = null;
+      try {
+        const transformed = transformForPersistentAsyncRepl(code);
+        const script = new vm.Script(transformed, { filename: `computer-use-repl-${this.sessionId}.js` });
+        const promise = script.runInContext(this.context);
+        lastVal = await Promise.race([
+          promise,
+          new Promise((_, reject) => {
+            timeoutHandle = setTimeout(
+              () => reject(new Error(`Execution timed out after ${DEFAULT_EXEC_TIMEOUT_MS}ms`)),
+              DEFAULT_EXEC_TIMEOUT_MS
+            );
+          })
+        ]);
+      } catch (err) {
+        execError = err;
+      } finally {
+        if (timeoutHandle) clearTimeout(timeoutHandle);
+        activeExecutions = Math.max(0, activeExecutions - 1);
+      }
 
-    let combinedText = this._currentTexts.join("\n\n");
-    if (combinedText.length > OUTPUT_CHAR_LIMIT) {
-      combinedText =
-        combinedText.slice(0, OUTPUT_CHAR_LIMIT) +
-        `\n\n...[truncated at ${OUTPUT_CHAR_LIMIT} chars; filter with app.find(...) or nodeRepl.write(...)]`;
-    }
-    if (!combinedText && this._currentImages.length === 0) {
-      combinedText = "(ok)";
-    }
+      // If nothing was written explicitly and a trailing expression returned a useful value, show it
+      if (
+        !execError &&
+        buf.texts.length === 0 &&
+        lastVal !== undefined &&
+        typeof lastVal !== "function"
+      ) {
+        // Avoid dumping huge AppHandle/ElementHandle internal cycles
+        if (lastVal && lastVal._runtime && lastVal.pid) {
+          buf.texts.push(`AppHandle(${lastVal.name}, pid=${lastVal.pid})`);
+        } else if (lastVal && lastVal._app && lastVal.ref) {
+          buf.texts.push(
+            `ElementHandle(${lastVal.ref}, role=${lastVal.role}, title=${JSON.stringify(lastVal.title)})`
+          );
+        } else {
+          buf.texts.push(formatValue(lastVal));
+        }
+      }
 
-    const content = [];
-    if (combinedText) content.push({ type: "text", text: combinedText });
-    for (const img of this._currentImages) content.push(img);
+      if (execError) {
+        const msg = execError.stack || execError.message || String(execError);
+        buf.texts.push(`Error: ${msg}`);
+      }
 
-    return {
-      content,
-      isError: Boolean(execError)
-    };
+      let combinedText = buf.texts.join("\n\n");
+      if (combinedText.length > OUTPUT_CHAR_LIMIT) {
+        combinedText =
+          combinedText.slice(0, OUTPUT_CHAR_LIMIT) +
+          `\n\n...[truncated at ${OUTPUT_CHAR_LIMIT} chars; filter with app.find(...) or nodeRepl.write(...)]`;
+      }
+      if (!combinedText && buf.images.length === 0) {
+        combinedText = "(ok)";
+      }
+
+      const content = [];
+      if (combinedText) content.push({ type: "text", text: combinedText });
+      for (const img of buf.images) content.push(img);
+
+      return {
+        content,
+        isError: Boolean(execError)
+      };
+    });
   }
 }
 
-const session = new PersistentReplSession();
+const sessions = new Map();
+function getSession(rawId) {
+  const id = String(rawId || "default").trim() || "default";
+  let s = sessions.get(id);
+  if (!s) {
+    s = new PersistentReplSession(id);
+    sessions.set(id, s);
+  }
+  return s;
+}
 
 // MARK: - MCP Server Setup
 
@@ -293,7 +318,7 @@ If context was compacted mid-task, call \`await cua.rewriteDocumentation()\`.
 For required manual user steps (login, 2FA, CAPTCHA, payment), call \`await cua.requestTakeover(reason)\` and wait for the user.`;
 
 const server = new Server(
-  { name: "computer-use-repl", version: "1.1.2" },
+  { name: "computer-use-repl", version: "1.1.3" },
   { capabilities: { tools: {} } }
 );
 
@@ -312,6 +337,10 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
           title: {
             type: "string",
             description: "Short user-facing present-progressive summary of what this code block is doing (e.g. 'Inspecting Notes window')."
+          },
+          sessionId: {
+            type: "string",
+            description: "Optional isolated REPL session ID so multiple parallel conversations/agents do not share JS variables."
           }
         },
         required: ["code"]
@@ -319,19 +348,25 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
     },
     {
       name: "js_reset",
-      description: "Reset the persistent computer-use-repl JavaScript session. Discards JS bindings and progressive doc state without closing apps or windows.",
+      description: "Reset a persistent computer-use-repl JavaScript session. Discards JS bindings and progressive doc state without closing apps or windows.",
       inputSchema: {
         type: "object",
-        properties: {}
+        properties: {
+          sessionId: {
+            type: "string",
+            description: "Optional session ID to reset (defaults to 'default'; pass '*' to reset all sessions)."
+          }
+        }
       }
     },
     {
       name: "turn_ended",
-      description: "Clean up active computer-use overlay, agent cursor, and Esc cancel monitor at the end of a turn.",
+      description: "Clean up active computer-use overlay, agent cursor, and Esc cancel monitor at the end of a turn (kept active if another parallel session is still running).",
       inputSchema: {
         type: "object",
         properties: {
-          reason: { type: "string" }
+          reason: { type: "string" },
+          sessionId: { type: "string" }
         }
       }
     }
@@ -341,16 +376,27 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
 server.setRequestHandler(CallToolRequestSchema, async (request) => {
   const { name, arguments: args = {} } = request.params;
   if (name === "js") {
-    return session.execute(String(args.code || ""), String(args.title || ""));
+    const s = getSession(args.sessionId);
+    return s.execute(String(args.code || ""), String(args.title || ""));
   }
   if (name === "js_reset") {
-    session.reset();
-    await notifyTurnEnded();
-    return { content: [{ type: "text", text: "computer-use-repl session reset." }] };
+    if (args.sessionId === "*") {
+      for (const s of sessions.values()) s.reset();
+      sessions.clear();
+    } else {
+      getSession(args.sessionId).reset();
+    }
+    if (activeExecutions === 0) {
+      await notifyTurnEnded();
+    }
+    return { content: [{ type: "text", text: `computer-use-repl session reset (${args.sessionId || "default"}).` }] };
   }
   if (name === "turn_ended") {
-    await notifyTurnEnded();
-    return { content: [{ type: "text", text: "Turn ended; overlay and Esc monitor deactivated." }] };
+    if (activeExecutions === 0) {
+      await notifyTurnEnded();
+      return { content: [{ type: "text", text: "Turn ended; overlay and Esc monitor deactivated." }] };
+    }
+    return { content: [{ type: "text", text: `Turn ended; overlay kept active for ${activeExecutions} other running session(s).` }] };
   }
   return {
     content: [{ type: "text", text: `Unknown tool: ${name}` }],
@@ -359,10 +405,12 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
 });
 
 process.on("SIGINT", async () => {
+  closeAllBrowserCdpClients();
   await notifyTurnEnded();
   process.exit(0);
 });
 process.on("SIGTERM", async () => {
+  closeAllBrowserCdpClients();
   await notifyTurnEnded();
   process.exit(0);
 });

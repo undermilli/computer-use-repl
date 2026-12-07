@@ -1,5 +1,6 @@
 import { execFile, spawn } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 
@@ -24,6 +25,43 @@ const WINDOWS_BROWSER_PROCESS_MAP = {
   edge: ["msedge", "msedge.exe"],
   brave: ["brave", "brave.exe"],
   chromium: ["chromium", "chromium.exe"]
+};
+
+const CDP_MODIFIER_BITS = {
+  alt: 1,
+  opt: 1,
+  option: 1,
+  ctrl: 2,
+  control: 2,
+  meta: 4,
+  cmd: 4,
+  command: 4,
+  win: 4,
+  super: 4,
+  shift: 8
+};
+
+const CDP_SPECIAL_KEYS = {
+  enter: { key: "Enter", code: "Enter", vk: 13, text: "\r" },
+  return: { key: "Enter", code: "Enter", vk: 13, text: "\r" },
+  tab: { key: "Tab", code: "Tab", vk: 9 },
+  backspace: { key: "Backspace", code: "Backspace", vk: 8 },
+  delete: { key: "Delete", code: "Delete", vk: 46 },
+  escape: { key: "Escape", code: "Escape", vk: 27 },
+  esc: { key: "Escape", code: "Escape", vk: 27 },
+  space: { key: " ", code: "Space", vk: 32, text: " " },
+  up: { key: "ArrowUp", code: "ArrowUp", vk: 38 },
+  arrowup: { key: "ArrowUp", code: "ArrowUp", vk: 38 },
+  down: { key: "ArrowDown", code: "ArrowDown", vk: 40 },
+  arrowdown: { key: "ArrowDown", code: "ArrowDown", vk: 40 },
+  left: { key: "ArrowLeft", code: "ArrowLeft", vk: 37 },
+  arrowleft: { key: "ArrowLeft", code: "ArrowLeft", vk: 37 },
+  right: { key: "ArrowRight", code: "ArrowRight", vk: 39 },
+  arrowright: { key: "ArrowRight", code: "ArrowRight", vk: 39 },
+  home: { key: "Home", code: "Home", vk: 36 },
+  end: { key: "End", code: "End", vk: 35 },
+  pageup: { key: "PageUp", code: "PageUp", vk: 33 },
+  pagedown: { key: "PageDown", code: "PageDown", vk: 34 }
 };
 
 function normalizeBrowserName(name = "chrome") {
@@ -53,6 +91,84 @@ function detectBrowserFromCdpVersion(versionStr = "") {
   return "chrome";
 }
 
+function isActivePortEnabled() {
+  const raw = process.env.CUA_REPL_CDP_ACTIVE_PORT ?? process.env.AGY_CUA_CDP_ACTIVE_PORT;
+  if (raw === undefined || raw === "") return true;
+  return !["0", "false", "no", "off"].includes(String(raw).trim().toLowerCase());
+}
+
+function activePortConnectTimeoutMs() {
+  const raw = Number(process.env.CUA_REPL_CDP_CONNECT_TIMEOUT_MS || process.env.AGY_CUA_CDP_CONNECT_TIMEOUT_MS || 12000);
+  return Number.isFinite(raw) && raw >= 200 ? raw : 12000;
+}
+
+function candidateActivePortFiles(browserKey) {
+  const explicit = process.env.CUA_REPL_CDP_ACTIVE_PORT_FILE || process.env.AGY_CUA_CDP_ACTIVE_PORT_FILE;
+  if (explicit) {
+    return [{ browser: browserKey || "chrome", filePath: explicit }];
+  }
+
+  const home = os.homedir();
+  const out = [];
+  const add = (browser, filePath) => {
+    if (!browserKey || browserKey === browser) out.push({ browser, filePath });
+  };
+
+  if (IS_MACOS) {
+    const appSupport = path.join(home, "Library", "Application Support");
+    add("chrome", path.join(appSupport, "Google", "Chrome", "DevToolsActivePort"));
+    add("chrome", path.join(appSupport, "Google", "Chrome Canary", "DevToolsActivePort"));
+    add("edge", path.join(appSupport, "Microsoft Edge", "DevToolsActivePort"));
+    add("brave", path.join(appSupport, "BraveSoftware", "Brave-Browser", "DevToolsActivePort"));
+    add("arc", path.join(appSupport, "Arc", "User Data", "DevToolsActivePort"));
+    add("chromium", path.join(appSupport, "Chromium", "DevToolsActivePort"));
+  } else if (IS_WINDOWS) {
+    const localAppData = process.env.LOCALAPPDATA || path.join(home, "AppData", "Local");
+    add("chrome", path.join(localAppData, "Google", "Chrome", "User Data", "DevToolsActivePort"));
+    add("edge", path.join(localAppData, "Microsoft", "Edge", "User Data", "DevToolsActivePort"));
+    add("brave", path.join(localAppData, "BraveSoftware", "Brave-Browser", "User Data", "DevToolsActivePort"));
+    add("chromium", path.join(localAppData, "Chromium", "User Data", "DevToolsActivePort"));
+  }
+  return out;
+}
+
+function readActivePortEntry(browser, filePath) {
+  try {
+    if (!fs.existsSync(filePath)) return null;
+    const raw = fs.readFileSync(filePath, "utf8").trim();
+    const lines = raw.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+    if (lines.length < 2) return null;
+    const port = Number(lines[0]);
+    const wsPath = lines[1];
+    if (!Number.isInteger(port) || port <= 0 || port > 65535) return null;
+    if (!wsPath.startsWith("/")) return null;
+    return {
+      browser,
+      filePath,
+      port,
+      wsPath,
+      wsUrl: `ws://127.0.0.1:${port}${wsPath}`
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function detectAvailableActivePorts(preferredBrowser = null) {
+  if (!isActivePortEnabled()) return [];
+  const found = [];
+  const seen = new Set();
+  for (const cand of candidateActivePortFiles(preferredBrowser)) {
+    const entry = readActivePortEntry(cand.browser, cand.filePath);
+    if (!entry) continue;
+    const key = `${entry.browser}:${entry.port}:${entry.wsPath}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    found.push(entry);
+  }
+  return found;
+}
+
 async function runOsascript(script) {
   const { stdout } = await execFileAsync("osascript", ["-e", script], {
     timeout: 12000,
@@ -65,7 +181,251 @@ function escapeAppleScriptString(str) {
   return String(str).replace(/\\/g, "\\\\").replace(/"/g, '\\"');
 }
 
-// MARK: - CDP Backend (Cross-platform Chrome / Edge / Brave via Node native fetch + WebSocket)
+// MARK: - Persistent Browser-Level CDP Client (DevToolsActivePort, concurrent multi-tab)
+
+const _browserCdpClients = new Map(); // key: browser -> BrowserCdpClient
+const _browserCdpCooldown = new Map(); // key: wsUrl -> timestamp ms
+const CDP_COOLDOWN_MS = 60_000;
+
+class BrowserCdpClient {
+  constructor(entry) {
+    this.browser = entry.browser;
+    this.port = entry.port;
+    this.wsUrl = entry.wsUrl;
+    this.filePath = entry.filePath;
+    this._ws = null;
+    this._connecting = null;
+    this._nextId = 1;
+    this._pending = new Map(); // id -> { resolve, reject, timer }
+    this._sessions = new Map(); // targetId -> sessionId
+    this._attaching = new Map(); // targetId -> Promise<sessionId>
+  }
+
+  isOpen() {
+    return Boolean(this._ws && this._ws.readyState === 1);
+  }
+
+  async connect(timeoutMs = activePortConnectTimeoutMs()) {
+    if (this.isOpen()) return this;
+    if (this._connecting) return this._connecting;
+
+    this._connecting = new Promise((resolve, reject) => {
+      let ws;
+      try {
+        ws = new WebSocket(this.wsUrl);
+      } catch (err) {
+        this._connecting = null;
+        reject(err);
+        return;
+      }
+
+      let settled = false;
+      const timer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        this._connecting = null;
+        try { ws.close(); } catch {}
+        reject(new Error(`CDP browser WebSocket connect timed out after ${timeoutMs}ms (approve Chrome's remote debugging prompt if shown).`));
+      }, timeoutMs);
+
+      ws.addEventListener("open", () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        this._ws = ws;
+        this._connecting = null;
+        _browserCdpCooldown.delete(this.wsUrl);
+        resolve(this);
+      });
+
+      ws.addEventListener("message", (ev) => {
+        let msg;
+        try {
+          msg = JSON.parse(String(ev.data));
+        } catch {
+          return;
+        }
+        if (msg.id && this._pending.has(msg.id)) {
+          const p = this._pending.get(msg.id);
+          this._pending.delete(msg.id);
+          clearTimeout(p.timer);
+          if (msg.error) p.reject(new Error(msg.error.message || JSON.stringify(msg.error)));
+          else p.resolve(msg.result);
+          return;
+        }
+        if (msg.method === "Target.detachedFromTarget" && msg.params?.sessionId) {
+          for (const [tid, sid] of this._sessions.entries()) {
+            if (sid === msg.params.sessionId) this._sessions.delete(tid);
+          }
+        } else if (msg.method === "Target.targetDestroyed" && msg.params?.targetId) {
+          this._sessions.delete(msg.params.targetId);
+        }
+      });
+
+      const handleDisconnect = (reason) => {
+        clearTimeout(timer);
+        if (this._ws === ws) this._ws = null;
+        this._sessions.clear();
+        this._attaching.clear();
+        for (const p of this._pending.values()) {
+          clearTimeout(p.timer);
+          p.reject(new Error(reason));
+        }
+        this._pending.clear();
+        if (!settled) {
+          settled = true;
+          this._connecting = null;
+          reject(new Error(reason));
+        }
+      };
+
+      ws.addEventListener("error", (ev) => {
+        handleDisconnect(`CDP WebSocket error: ${ev?.message || "connection rejected or unavailable"}`);
+      });
+      ws.addEventListener("close", () => {
+        handleDisconnect("CDP browser WebSocket closed");
+      });
+    });
+
+    return this._connecting;
+  }
+
+  async send(method, params = {}, { sessionId = null, timeoutMs = 15000 } = {}) {
+    await this.connect();
+    const id = this._nextId++;
+    const payload = sessionId ? { id, sessionId, method, params } : { id, method, params };
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this._pending.delete(id);
+        reject(new Error(`CDP timeout calling ${method}`));
+      }, timeoutMs);
+      this._pending.set(id, { resolve, reject, timer });
+      try {
+        this._ws.send(JSON.stringify(payload));
+      } catch (err) {
+        clearTimeout(timer);
+        this._pending.delete(id);
+        reject(err);
+      }
+    });
+  }
+
+  async getPageSession(targetId) {
+    const cached = this._sessions.get(targetId);
+    if (cached && this.isOpen()) return cached;
+    if (this._attaching.has(targetId)) return this._attaching.get(targetId);
+
+    const p = this.send("Target.attachToTarget", { targetId, flatten: true }, { timeoutMs: 10000 })
+      .then((res) => {
+        const sid = res?.sessionId;
+        if (!sid) throw new Error(`Failed to attach CDP session for target ${targetId}`);
+        this._sessions.set(targetId, sid);
+        return sid;
+      })
+      .finally(() => {
+        this._attaching.delete(targetId);
+      });
+    this._attaching.set(targetId, p);
+    return p;
+  }
+
+  async sendToTarget(targetId, method, params = {}, timeoutMs = 15000) {
+    let sessionId = await this.getPageSession(targetId);
+    try {
+      return await this.send(method, params, { sessionId, timeoutMs });
+    } catch (err) {
+      const msg = String(err?.message || "");
+      if (msg.includes("Session with given id not found") || msg.includes("Target closed")) {
+        this._sessions.delete(targetId);
+        if (msg.includes("Session with given id not found")) {
+          sessionId = await this.getPageSession(targetId);
+          return this.send(method, params, { sessionId, timeoutMs });
+        }
+      }
+      throw err;
+    }
+  }
+
+  async listPageTargets() {
+    const res = await this.send("Target.getTargets", {}, { timeoutMs: 8000 });
+    const infos = Array.isArray(res?.targetInfos) ? res.targetInfos : [];
+    return infos
+      .filter((t) => t.type === "page")
+      .map((t) => ({
+        id: t.targetId,
+        browser: this.browser,
+        title: t.title || "",
+        url: t.url || "",
+        wsUrl: "",
+        cdpPort: this.port,
+        backend: "cdp",
+        _cdpClient: this
+      }));
+  }
+
+  close() {
+    try { this._ws?.close(); } catch {}
+    this._ws = null;
+    this._sessions.clear();
+  }
+}
+
+export function resetBrowserCdpCooldown() {
+  _browserCdpCooldown.clear();
+}
+
+export function closeAllBrowserCdpClients() {
+  for (const client of _browserCdpClients.values()) client.close();
+  _browserCdpClients.clear();
+}
+
+async function getBrowserCdpClient(preferredBrowser = "chrome", { connectIfNeeded = false, forceRetry = false } = {}) {
+  const bKey = preferredBrowser ? normalizeBrowserName(preferredBrowser) : null;
+  if (bKey === "safari") return null;
+
+  const existing = bKey
+    ? _browserCdpClients.get(bKey)
+    : [..._browserCdpClients.values()].find((c) => c.isOpen() || c._connecting);
+  const entries = detectAvailableActivePorts(bKey);
+  const entry = entries[0] || null;
+
+  if (existing && (existing.isOpen() || existing._connecting)) {
+    if (!entry || existing.wsUrl === entry.wsUrl) {
+      if (existing.isOpen()) return existing;
+      try {
+        await existing.connect();
+        return existing;
+      } catch {
+        return null;
+      }
+    }
+    // Browser restarted with a new DevToolsActivePort endpoint
+    existing.close();
+    _browserCdpClients.delete(existing.browser);
+  }
+
+  if (!connectIfNeeded || !entry) return null;
+
+  const coolUntil = _browserCdpCooldown.get(entry.wsUrl) || 0;
+  if (!forceRetry && Date.now() < coolUntil) {
+    return null;
+  }
+
+  const client = new BrowserCdpClient(entry);
+  _browserCdpClients.set(entry.browser, client);
+  try {
+    await client.connect();
+    return client;
+  } catch {
+    if (_browserCdpClients.get(entry.browser) === client) {
+      _browserCdpClients.delete(entry.browser);
+    }
+    _browserCdpCooldown.set(entry.wsUrl, Date.now() + CDP_COOLDOWN_MS);
+    return null;
+  }
+}
+
+// MARK: - Legacy HTTP CDP Backend (--remote-debugging-port=9222)
 
 async function probeCdpPort(port) {
   try {
@@ -109,19 +469,40 @@ async function probeCdpPort(port) {
   }
 }
 
-async function discoverAllCdpEndpoints() {
-  const portsRaw = process.env.CUA_REPL_CDP_PORTS || process.env.MAC_CUA_CDP_PORTS || "9222,9223";
+async function discoverAllCdpEndpoints({ connectActivePort = false, forceRetry = false } = {}) {
+  const portsRaw =
+    process.env.CUA_REPL_CDP_PORTS ||
+    process.env.AGY_CUA_CDP_PORTS ||
+    process.env.MAC_CUA_CDP_PORTS ||
+    "9222,9223";
   const ports = portsRaw
     .split(",")
     .map((p) => Number(p.trim()))
     .filter((p) => Number.isInteger(p) && p > 0);
 
-  const results = await Promise.all(ports.map((p) => probeCdpPort(p)));
-  return results.filter(Boolean);
+  const httpResults = (await Promise.all(ports.map((p) => probeCdpPort(p)))).filter(Boolean);
+  const coveredBrowsers = new Set(httpResults.map((r) => r.browser));
+
+  const out = [...httpResults];
+  const activeEntries = detectAvailableActivePorts(null);
+  for (const entry of activeEntries) {
+    if (coveredBrowsers.has(entry.browser)) continue;
+    const client = await getBrowserCdpClient(entry.browser, { connectIfNeeded: connectActivePort, forceRetry });
+    if (!client) continue;
+    try {
+      const targets = await client.listPageTargets();
+      coveredBrowsers.add(entry.browser);
+      out.push({ port: entry.port, browser: entry.browser, targets, _cdpClient: client });
+    } catch {
+      client.close();
+      _browserCdpClients.delete(entry.browser);
+    }
+  }
+  return out;
 }
 
-async function discoverCdpTargets(preferredBrowser = null) {
-  const endpoints = await discoverAllCdpEndpoints();
+async function discoverCdpTargets(preferredBrowser = null, { connectActivePort = false, forceRetry = false } = {}) {
+  const endpoints = await discoverAllCdpEndpoints({ connectActivePort, forceRetry });
   if (endpoints.length === 0) return null;
   if (preferredBrowser) {
     const exact = endpoints.find((e) => e.browser === preferredBrowser);
@@ -160,8 +541,39 @@ async function cdpSend(wsUrl, method, params = {}, timeoutMs = 15000) {
         }
       } catch {}
     });
-    ws.addEventListener("error", (ev) => finish(new Error(`CDP WebSocket error: ${ev.message || "connection failed"}`)));
+    ws.addEventListener("error", (ev) => finish(new Error(`CDP WebSocket error: ${ev?.message || "connection failed"}`)));
   });
+}
+
+function buildModifierMask(modifiers = []) {
+  let mask = 0;
+  for (const m of modifiers) {
+    const bit = CDP_MODIFIER_BITS[String(m || "").trim().toLowerCase()];
+    if (bit) mask |= bit;
+  }
+  return mask;
+}
+
+function resolveCdpKey(keyName) {
+  const raw = String(keyName || "").trim();
+  const lower = raw.toLowerCase();
+  if (CDP_SPECIAL_KEYS[lower]) return CDP_SPECIAL_KEYS[lower];
+  if (raw.length === 1) {
+    const upper = raw.toUpperCase();
+    const isLetter = upper >= "A" && upper <= "Z";
+    const isDigit = upper >= "0" && upper <= "9";
+    return {
+      key: raw,
+      code: isLetter ? `Key${upper}` : isDigit ? `Digit${upper}` : raw,
+      vk: upper.charCodeAt(0),
+      text: raw
+    };
+  }
+  if (/^f([1-9]|1[0-2])$/.test(lower)) {
+    const n = Number(lower.slice(1));
+    return { key: `F${n}`, code: `F${n}`, vk: 111 + n };
+  }
+  return { key: raw, code: raw, vk: 0 };
 }
 
 // MARK: - Windows Fallback Backend (Window-level Chrome/Edge discovery & launch)
@@ -307,7 +719,10 @@ async function listBrowserTabsAppleScript(browserKey) {
 }
 
 export async function listAllBrowserTabs(opts = {}) {
-  const endpoints = await discoverAllCdpEndpoints();
+  const endpoints = await discoverAllCdpEndpoints({
+    connectActivePort: Boolean(opts.connectActivePort),
+    forceRetry: Boolean(opts.forceRetry)
+  });
   const tabs = [];
   const cdpBrowsers = new Set();
   for (const ep of endpoints) {
@@ -329,6 +744,18 @@ export async function listAllBrowserTabs(opts = {}) {
   return tabs;
 }
 
+export function getActivePortStatus() {
+  const detected = detectAvailableActivePorts(null);
+  return detected.map((e) => {
+    const c = _browserCdpClients.get(e.browser);
+    return {
+      browser: e.browser,
+      port: e.port,
+      connected: Boolean(c && c.isOpen() && c.wsUrl === e.wsUrl)
+    };
+  });
+}
+
 export class TabHandle {
   constructor(meta, runtime) {
     this.id = meta.id;
@@ -342,7 +769,22 @@ export class TabHandle {
     this.wsUrl = meta.wsUrl || "";
     this.cdpPort = meta.cdpPort || null;
     this.backend = meta.backend || (IS_WINDOWS ? "window" : "applescript");
+    this._cdpClient = meta._cdpClient || null;
     this._runtime = runtime;
+  }
+
+  _hasCdp() {
+    return this.backend === "cdp" && Boolean(this._cdpClient || this.wsUrl);
+  }
+
+  async _cdp(method, params = {}, timeoutMs = 15000) {
+    if (this._cdpClient) {
+      return this._cdpClient.sendToTarget(this.id, method, params, timeoutMs);
+    }
+    if (this.wsUrl) {
+      return cdpSend(this.wsUrl, method, params, timeoutMs);
+    }
+    throw new Error(`CDP is not attached for tab ${this.id} (backend=${this.backend}).`);
   }
 
   async _getBrowserApp() {
@@ -350,11 +792,24 @@ export class TabHandle {
     return this._runtime.getApp(target, { quiet: true, snapshot: false, launch: false });
   }
 
+  _assertForegroundAllowed(actionName) {
+    if (typeof this._runtime?._assertForegroundAllowed === "function") {
+      this._runtime._assertForegroundAllowed(actionName);
+    }
+  }
+
   async focus() {
     this._runtime._checkCancel();
-    if (this.backend === "cdp" && this.cdpPort) {
-      await fetch(`http://127.0.0.1:${this.cdpPort}/json/activate/${this.id}`);
-      return { ok: true, id: this.id, backend: "cdp" };
+    this._assertForegroundAllowed("tab.focus()");
+    if (this.backend === "cdp") {
+      if (this._cdpClient) {
+        await this._cdpClient.send("Target.activateTarget", { targetId: this.id });
+        return { ok: true, id: this.id, backend: "cdp" };
+      }
+      if (this.cdpPort) {
+        await fetch(`http://127.0.0.1:${this.cdpPort}/json/activate/${this.id}`);
+        return { ok: true, id: this.id, backend: "cdp" };
+      }
     }
     if (IS_WINDOWS || this.backend === "window") {
       const app = await this._getBrowserApp();
@@ -379,12 +834,13 @@ export class TabHandle {
 
   async navigate(url) {
     this._runtime._checkCancel();
-    if (this.backend === "cdp" && this.wsUrl) {
-      const res = await cdpSend(this.wsUrl, "Page.navigate", { url });
-      this.url = url;
-      return { ok: true, url, frameId: res?.frameId, backend: "cdp" };
+    if (this._hasCdp()) {
+      const res = await this._cdp("Page.navigate", { url: String(url) });
+      this.url = String(url);
+      return { ok: true, url: this.url, frameId: res?.frameId, backend: "cdp" };
     }
     if (IS_WINDOWS || this.backend === "window") {
+      this._assertForegroundAllowed("tab.navigate() via window fallback (enable browser CDP for background navigation)");
       const app = await this._getBrowserApp();
       await this._runtime._withForegroundRestore(
         { targetPid: app.pid, targetWindowId: this.windowId || undefined },
@@ -396,33 +852,34 @@ export class TabHandle {
           await app.paste(String(url), { submit: true, foreground: true, restoreFocus: false, restoreCursor: false });
         }
       );
-      this.url = url;
-      return { ok: true, url, backend: "window" };
+      this.url = String(url);
+      return { ok: true, url: this.url, backend: "window" };
     }
     const appName = appNameForBrowser(this.browser);
     const esc = escapeAppleScriptString(url);
     const script = `tell application "${appName}" to set URL of tab ${this.tabIndex} of window ${this.windowIndex} to "${esc}"`;
     await runOsascript(script);
-    this.url = url;
-    return { ok: true, url, backend: "applescript" };
+    this.url = String(url);
+    return { ok: true, url: this.url, backend: "applescript" };
   }
 
   async eval(expression) {
     this._runtime._checkCancel();
-    if (this.backend === "cdp" && this.wsUrl) {
-      const res = await cdpSend(this.wsUrl, "Runtime.evaluate", {
+    if (this._hasCdp()) {
+      const res = await this._cdp("Runtime.evaluate", {
         expression: String(expression),
         awaitPromise: true,
         returnByValue: true
       });
       if (res?.exceptionDetails) {
-        throw new Error(res.exceptionDetails.text || "Page JS evaluation error");
+        const desc = res.exceptionDetails.exception?.description || res.exceptionDetails.text;
+        throw new Error(desc || "Page JS evaluation error");
       }
       return res?.result?.value;
     }
     if (IS_WINDOWS || this.backend === "window") {
       throw new Error(
-        `DOM JavaScript evaluation on Windows requires Chrome/Edge remote debugging (CDP). Launch ${this.browser} with --remote-debugging-port=9222, or use app.snapshot() / tab.screenshot() for window-level control.`
+        `DOM JavaScript evaluation on Windows requires browser CDP (enable chrome://inspect/#remote-debugging or launch ${this.browser} with --remote-debugging-port=9222).`
       );
     }
     const appName = appNameForBrowser(this.browser);
@@ -443,10 +900,207 @@ export class TabHandle {
     return this.eval("document.body ? document.body.innerText : ''");
   }
 
-  async screenshot({ emit = true } = {}) {
+  async _resolveViewportPoint(target) {
+    if (target && typeof target === "object" && typeof target.x === "number" && typeof target.y === "number") {
+      return { x: target.x, y: target.y };
+    }
+    if (typeof target === "string") {
+      const selJson = JSON.stringify(target);
+      const rect = await this.eval(`(() => {
+        const el = document.querySelector(${selJson});
+        if (!el) return null;
+        el.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
+        const r = el.getBoundingClientRect();
+        return { x: r.left + r.width / 2, y: r.top + r.height / 2, width: r.width, height: r.height };
+      })()`);
+      if (!rect || typeof rect.x !== "number") {
+        throw new Error(`No element matched CSS selector: ${target}`);
+      }
+      return { x: rect.x, y: rect.y };
+    }
+    throw new Error(`Invalid tab target (expected CSS selector or { x, y } viewport coords): ${JSON.stringify(target)}`);
+  }
+
+  async move(x, y) {
     this._runtime._checkCancel();
-    if (this.backend === "cdp" && this.wsUrl) {
-      const res = await cdpSend(this.wsUrl, "Page.captureScreenshot", { format: "png" });
+    if (!this._hasCdp()) {
+      throw new Error("tab.move() requires CDP (enable chrome://inspect/#remote-debugging or --remote-debugging-port=9222).");
+    }
+    await this._cdp("Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
+    return { ok: true, x, y, method: "cdp-background" };
+  }
+
+  async click(target, opts = {}) {
+    this._runtime._checkCancel();
+    if (!this._hasCdp()) {
+      if (typeof target === "string" && this.backend === "applescript") {
+        const selJson = JSON.stringify(target);
+        const ok = await this.eval(`(() => { const el = document.querySelector(${selJson}); if (!el) return false; el.click(); return true; })()`);
+        if (!ok) throw new Error(`No element matched CSS selector: ${target}`);
+        return { ok: true, selector: target, method: "applescript-dom" };
+      }
+      throw new Error(
+        `Zero-focus tab.click() requires CDP (enable chrome://inspect/#remote-debugging or --remote-debugging-port=9222; on macOS, CSS selector clicks also work after enabling Chrome's 'Allow JavaScript from Apple Events').`
+      );
+    }
+
+    const pt = await this._resolveViewportPoint(target);
+    const button = opts.button || "left";
+    const count = Math.max(1, Math.min(3, opts.count || 1));
+    const modifiers = buildModifierMask(opts.modifiers || []);
+    const buttonsMask = button === "right" ? 2 : button === "middle" ? 4 : 1;
+
+    await this._cdp("Input.dispatchMouseEvent", {
+      type: "mouseMoved",
+      x: pt.x,
+      y: pt.y,
+      modifiers
+    });
+    for (let c = 1; c <= count; c++) {
+      await this._cdp("Input.dispatchMouseEvent", {
+        type: "mousePressed",
+        x: pt.x,
+        y: pt.y,
+        button,
+        buttons: buttonsMask,
+        clickCount: c,
+        modifiers
+      });
+      await this._cdp("Input.dispatchMouseEvent", {
+        type: "mouseReleased",
+        x: pt.x,
+        y: pt.y,
+        button,
+        buttons: 0,
+        clickCount: c,
+        modifiers
+      });
+    }
+    return { ok: true, x: pt.x, y: pt.y, button, count, method: "cdp-background" };
+  }
+
+  async doubleClick(target, opts = {}) {
+    return this.click(target, { ...opts, count: 2 });
+  }
+
+  async rightClick(target, opts = {}) {
+    return this.click(target, { ...opts, button: "right" });
+  }
+
+  async scroll(dx = 0, dy = 300, opts = {}) {
+    this._runtime._checkCancel();
+    if (!this._hasCdp()) {
+      if (this.backend === "applescript") {
+        await this.eval(`window.scrollBy(${Number(dx) || 0}, ${Number(dy) || 0}); true;`);
+        return { ok: true, dx, dy, method: "applescript-dom" };
+      }
+      throw new Error("tab.scroll() requires CDP.");
+    }
+    const x = typeof opts.x === "number" ? opts.x : 400;
+    const y = typeof opts.y === "number" ? opts.y : 300;
+    await this._cdp("Input.dispatchMouseEvent", {
+      type: "mouseWheel",
+      x,
+      y,
+      deltaX: Number(dx) || 0,
+      deltaY: Number(dy) || 0
+    });
+    return { ok: true, x, y, dx, dy, method: "cdp-background" };
+  }
+
+  async press(key, opts = {}) {
+    this._runtime._checkCancel();
+    if (!this._hasCdp()) {
+      throw new Error("tab.press() requires CDP.");
+    }
+    const info = resolveCdpKey(key);
+    const modifiers = buildModifierMask(opts.modifiers || []);
+    const repeat = Math.max(1, Math.min(30, opts.repeat || 1));
+    for (let i = 0; i < repeat; i++) {
+      const downParams = {
+        type: info.text && modifiers === 0 ? "keyDown" : "rawKeyDown",
+        key: info.key,
+        code: info.code,
+        windowsVirtualKeyCode: info.vk,
+        nativeVirtualKeyCode: info.vk,
+        modifiers
+      };
+      if (info.text && modifiers === 0) {
+        downParams.text = info.text;
+        downParams.unmodifiedText = info.text;
+      }
+      await this._cdp("Input.dispatchKeyEvent", downParams);
+      await this._cdp("Input.dispatchKeyEvent", {
+        type: "keyUp",
+        key: info.key,
+        code: info.code,
+        windowsVirtualKeyCode: info.vk,
+        nativeVirtualKeyCode: info.vk,
+        modifiers
+      });
+    }
+    return { ok: true, key: info.key, modifiers: opts.modifiers || [], method: "cdp-background" };
+  }
+
+  async hotkey(combo) {
+    const parts = String(combo).split("+").map((p) => p.trim().toLowerCase()).filter(Boolean);
+    if (parts.length === 0) throw new Error(`Invalid hotkey: ${combo}`);
+    return this.press(parts[parts.length - 1], { modifiers: parts.slice(0, -1) });
+  }
+
+  async type(text, opts = {}) {
+    this._runtime._checkCancel();
+    const str = String(text ?? "");
+    if (!this._hasCdp()) {
+      if (opts.selector && this.backend === "applescript") {
+        const selJson = JSON.stringify(opts.selector);
+        const valJson = JSON.stringify(str);
+        const ok = await this.eval(`(() => {
+          const el = document.querySelector(${selJson});
+          if (!el) return false;
+          el.focus();
+          el.value = ${valJson};
+          el.dispatchEvent(new Event("input", { bubbles: true }));
+          el.dispatchEvent(new Event("change", { bubbles: true }));
+          return true;
+        })()`);
+        if (!ok) throw new Error(`No element matched CSS selector: ${opts.selector}`);
+        return { ok: true, length: str.length, method: "applescript-dom" };
+      }
+      throw new Error("Zero-focus tab.type() requires CDP (uses Input.insertText without touching clipboard or window focus).");
+    }
+
+    if (opts.selector) {
+      await this.click(opts.selector);
+    }
+    if (opts.clear) {
+      await this.press("a", { modifiers: [IS_MACOS ? "meta" : "ctrl"] });
+      await this.press("backspace");
+    }
+    // Insert text without touching the OS clipboard or raising Chrome
+    const lines = str.split("\n");
+    for (let i = 0; i < lines.length; i++) {
+      if (lines[i].length > 0) {
+        await this._cdp("Input.insertText", { text: lines[i] });
+      }
+      if (i < lines.length - 1) {
+        await this.press("enter", { modifiers: opts.newlineShift ? ["shift"] : [] });
+      }
+    }
+    if (opts.submit) {
+      await this.press("enter");
+    }
+    return { ok: true, length: str.length, method: "cdp-background" };
+  }
+
+  async screenshot({ emit = true, fullPage = false } = {}) {
+    this._runtime._checkCancel();
+    if (this._hasCdp()) {
+      const res = await this._cdp("Page.captureScreenshot", {
+        format: "png",
+        fromSurface: true,
+        ...(fullPage ? { captureBeyondViewport: true } : {})
+      });
       const out = { ok: true, backend: "cdp", base64: res.data, mimeType: "image/png" };
       if (emit) await this._runtime._emitImageInternal(out);
       return { ok: true, backend: "cdp", emitted: emit };
@@ -457,11 +1111,18 @@ export class TabHandle {
 
   async close() {
     this._runtime._checkCancel();
-    if (this.backend === "cdp" && this.cdpPort) {
-      await fetch(`http://127.0.0.1:${this.cdpPort}/json/close/${this.id}`);
-      return { ok: true, closed: true };
+    if (this.backend === "cdp") {
+      if (this._cdpClient) {
+        await this._cdpClient.send("Target.closeTarget", { targetId: this.id });
+        return { ok: true, closed: true, backend: "cdp" };
+      }
+      if (this.cdpPort) {
+        await fetch(`http://127.0.0.1:${this.cdpPort}/json/close/${this.id}`);
+        return { ok: true, closed: true, backend: "cdp" };
+      }
     }
     if (IS_WINDOWS || this.backend === "window") {
+      this._assertForegroundAllowed("tab.close() via window fallback (enable browser CDP for background close)");
       const app = await this._getBrowserApp();
       await this._runtime._withForegroundRestore(
         { targetPid: app.pid, targetWindowId: this.windowId || undefined },
@@ -475,7 +1136,7 @@ export class TabHandle {
     }
     const appName = appNameForBrowser(this.browser);
     await runOsascript(`tell application "${appName}" to close tab ${this.tabIndex} of window ${this.windowIndex}`);
-    return { ok: true, closed: true };
+    return { ok: true, closed: true, backend: "applescript" };
   }
 }
 
@@ -486,12 +1147,22 @@ export class BrowserHandle {
     this._runtime = runtime;
   }
 
-  async listTabs() {
+  async listTabs(opts = {}) {
     this._runtime._checkCancel();
-    const endpoints = await discoverAllCdpEndpoints();
+    const connectActivePort = opts.connectActivePort !== false && opts.backend !== "applescript";
+    const endpoints = await discoverAllCdpEndpoints({
+      connectActivePort,
+      forceRetry: Boolean(opts.forceRetry)
+    });
     const matching = endpoints.find((e) => e.browser === this.name) || (this.name === "chrome" ? endpoints[0] : null);
     if (matching && matching.targets.length > 0) {
       return matching.targets;
+    }
+
+    if (opts.backend === "cdp") {
+      throw new Error(
+        `No CDP endpoint available for ${this.appName}. Enable chrome://inspect/#remote-debugging (and approve Chrome's one-time prompt) or launch with --remote-debugging-port=9222.`
+      );
     }
 
     if (IS_MACOS) {
@@ -505,8 +1176,8 @@ export class BrowserHandle {
     return [];
   }
 
-  async getTab(query) {
-    const tabs = await this.listTabs();
+  async getTab(query, opts = {}) {
+    const tabs = await this.listTabs(opts);
     let match = null;
     if (typeof query === "string") {
       match = tabs.find(
@@ -534,41 +1205,75 @@ export class BrowserHandle {
     this._runtime._checkCancel();
     const shouldActivate = opts.activate === true;
     const selectInWindow = opts.background === true ? false : (opts.selectTab ?? shouldActivate);
-    const cdp = await discoverCdpTargets(this.name);
+    const targetUrl = String(url);
+
+    const cdp = await discoverCdpTargets(this.name, {
+      connectActivePort: opts.connectActivePort !== false && opts.backend !== "applescript",
+      forceRetry: Boolean(opts.forceRetry)
+    });
     if (cdp) {
-      let res = await fetch(`http://127.0.0.1:${cdp.port}/json/new?${encodeURIComponent(url)}`, { method: "PUT" });
-      if (!res.ok && res.status === 405) {
-        res = await fetch(`http://127.0.0.1:${cdp.port}/json/new?${encodeURIComponent(url)}`);
-      }
-      if (res.ok) {
-        const target = await res.json();
-        return new TabHandle(
-          {
-            id: target.id,
-            browser: cdp.browser,
-            title: target.title || "",
-            url: target.url || url,
-            wsUrl: target.webSocketDebuggerUrl || "",
-            cdpPort: cdp.port,
-            backend: "cdp"
-          },
-          this._runtime
-        );
+      if (cdp._cdpClient) {
+        const created = await cdp._cdpClient.send("Target.createTarget", {
+          url: targetUrl,
+          background: !shouldActivate && !selectInWindow
+        });
+        if (created?.targetId) {
+          return new TabHandle(
+            {
+              id: created.targetId,
+              browser: cdp.browser,
+              title: "",
+              url: targetUrl,
+              wsUrl: "",
+              cdpPort: cdp.port,
+              backend: "cdp",
+              _cdpClient: cdp._cdpClient
+            },
+            this._runtime
+          );
+        }
+      } else {
+        let res = await fetch(`http://127.0.0.1:${cdp.port}/json/new?${encodeURIComponent(targetUrl)}`, { method: "PUT" });
+        if (!res.ok && res.status === 405) {
+          res = await fetch(`http://127.0.0.1:${cdp.port}/json/new?${encodeURIComponent(targetUrl)}`);
+        }
+        if (res.ok) {
+          const target = await res.json();
+          return new TabHandle(
+            {
+              id: target.id,
+              browser: cdp.browser,
+              title: target.title || "",
+              url: target.url || targetUrl,
+              wsUrl: target.webSocketDebuggerUrl || "",
+              cdpPort: cdp.port,
+              backend: "cdp"
+            },
+            this._runtime
+          );
+        }
       }
     }
 
+    if (opts.backend === "cdp") {
+      throw new Error(`No CDP endpoint available for ${this.appName} to create a background tab.`);
+    }
+
     if (IS_WINDOWS) {
+      if (typeof this._runtime?._assertForegroundAllowed === "function" && shouldActivate) {
+        this._runtime._assertForegroundAllowed("createTab({ activate: true })");
+      }
       const launchWinBrowser = async () => {
         const exe = findWindowsBrowserExe(this.name);
         try {
-          const child = spawn(exe, [String(url)], {
+          const child = spawn(exe, [targetUrl], {
             detached: true,
             stdio: "ignore",
             windowsHide: true
           });
           child.unref();
         } catch {
-          await this._runtime.open(String(url), { activate: shouldActivate });
+          await this._runtime.open(targetUrl, { activate: shouldActivate });
         }
         await this._runtime.sleep(800);
       };
@@ -577,18 +1282,18 @@ export class BrowserHandle {
       } else {
         await launchWinBrowser();
       }
-      const tabs = await this.listTabs();
+      const tabs = await this.listTabs({ connectActivePort: false });
       const matched = tabs[0] || {
         id: `win:${this.name}:${Date.now()}`,
         browser: this.name,
-        url: String(url),
+        url: targetUrl,
         title: "",
         backend: "window"
       };
-      return new TabHandle({ ...matched, url: String(url) }, this._runtime);
+      return new TabHandle({ ...matched, url: targetUrl }, this._runtime);
     }
 
-    const esc = escapeAppleScriptString(url);
+    const esc = escapeAppleScriptString(targetUrl);
     const script =
       this.name === "safari"
         ? `tell application "${this.appName}"
@@ -613,7 +1318,7 @@ export class BrowserHandle {
         browser: this.name,
         windowIndex: Number(wIdx),
         tabIndex: Number(tIdx),
-        url,
+        url: targetUrl,
         title: "",
         backend: "applescript"
       },
