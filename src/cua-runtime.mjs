@@ -83,8 +83,10 @@ function pruneOldScreenshots(maxFiles = 50) {
   } catch {}
 }
 
-export function callHelper(subcmd, payload = {}, timeoutMs = 20000) {
-  assertNotCanceled();
+export function callHelper(subcmd, payload = {}, timeoutMs = 20000, callOpts = {}) {
+  if (!callOpts.ignoreCancel) {
+    assertNotCanceled();
+  }
   return new Promise((resolve, reject) => {
     const child = spawn(HELPER_BIN, [subcmd], {
       stdio: ["pipe", "pipe", "pipe"],
@@ -271,8 +273,52 @@ function matchesRole(elementRole, queryRole) {
   return Boolean(aliases && aliases.includes(role));
 }
 
-function isStrictBackground(opts = {}) {
-  return opts.postToPid === true || opts.background === "strict";
+function parseBoolEnv(val, fallback) {
+  if (val === undefined || val === null || val === "") return fallback;
+  const v = String(val).trim().toLowerCase();
+  if (v === "1" || v === "true" || v === "yes" || v === "on") return true;
+  if (v === "0" || v === "false" || v === "no" || v === "off") return false;
+  return fallback;
+}
+
+function normalizeBackgroundMode(val, fallback = "strict") {
+  const v = String(val ?? "").trim().toLowerCase();
+  if (v === "strict" || v === "auto" || v === "foreground") return v;
+  return fallback;
+}
+
+function defaultRuntimeMode() {
+  const rawBg = process.env.CUA_REPL_DEFAULT_BACKGROUND ?? process.env.MAC_CUA_DEFAULT_BACKGROUND;
+  return {
+    background: normalizeBackgroundMode(rawBg, "strict"),
+    restoreFocus: parseBoolEnv(process.env.CUA_REPL_RESTORE_FOCUS, true),
+    restoreCursor: parseBoolEnv(process.env.CUA_REPL_RESTORE_CURSOR, true)
+  };
+}
+
+function resolvePreferBackground(opts = {}, mode = null) {
+  if (opts.foreground === true || opts.background === false || opts.background === "foreground") {
+    return false;
+  }
+  if (opts.background === "strict" || opts.background === "auto" || opts.background === true) {
+    return true;
+  }
+  return (mode?.background ?? "strict") !== "foreground";
+}
+
+function resolveStrictBackground(opts = {}, mode = null) {
+  if (opts.background === "strict" || opts.postToPid === true) return true;
+  if (
+    opts.foreground === true ||
+    opts.postToPid === false ||
+    opts.background === false ||
+    opts.background === "foreground" ||
+    opts.activate === true ||
+    opts.background === "auto"
+  ) {
+    return false;
+  }
+  return (mode?.background ?? "strict") === "strict";
 }
 
 function selectAnnotations(elements, mode, windowBounds = null) {
@@ -363,15 +409,15 @@ export class ElementHandle {
   }
 
   async doubleClick(opts = {}) {
-    return this._app.click(this, { ...opts, count: 2, background: false });
+    return this._app.click(this, { ...opts, count: 2 });
   }
 
   async rightClick(opts = {}) {
-    return this._app.click(this, { ...opts, button: "right", background: false });
+    return this._app.click(this, { ...opts, button: "right" });
   }
 
-  async setValue(text) {
-    return this._app.type(text, { ref: this, clear: true, background: true });
+  async setValue(text, opts = {}) {
+    return this._app.type(text, { ...opts, ref: this, clear: true });
   }
 
   async type(text, opts = {}) {
@@ -388,9 +434,15 @@ export class ElementHandle {
     return callHelper("ax-action", { pid: this._app.pid, path: this.path, action: "select" });
   }
 
-  async focus() {
+  async focus(opts = {}) {
     this._app._runtime._checkCancel();
-    return callHelper("ax-action", { pid: this._app.pid, path: this.path, action: "focus" });
+    const preserveForeground = opts.preserveForeground ?? resolveStrictBackground(opts, this._app._runtime._mode);
+    return callHelper("ax-action", {
+      pid: this._app.pid,
+      path: this.path,
+      action: "focus",
+      preserveForeground: Boolean(preserveForeground)
+    });
   }
 
   async scrollToVisible() {
@@ -414,6 +466,7 @@ export class AppHandle {
     this.elements = [];
     this._byRef = new Map();
     this._lastSnapshot = null;
+    this._lastWindowId = null;
   }
 
   _assertAllowed() {
@@ -447,6 +500,9 @@ export class AppHandle {
       throw new Error(snap.error || "Failed to capture accessibility snapshot");
     }
     this._lastSnapshot = snap;
+    if (snap.windowId || opts.windowId) {
+      this._lastWindowId = snap.windowId || opts.windowId;
+    }
     this._byRef.clear();
     this.elements = (snap.elements || []).map((n) => {
       const h = new ElementHandle(n, this);
@@ -533,8 +589,9 @@ export class AppHandle {
     const button = opts.button || "left";
     const count = opts.count || 1;
     const modifiers = opts.modifiers || [];
-    const preferBackground = opts.background !== false;
-    const strictBg = isStrictBackground(opts);
+    const preferBackground = resolvePreferBackground(opts, this._runtime._mode);
+    const strictBg = resolveStrictBackground(opts, this._runtime._mode);
+    const windowId = opts.windowId ?? this._lastWindowId ?? undefined;
 
     const el = this._resolveTargetElement(target);
     if (el && preferBackground && button === "left" && count === 1 && modifiers.length === 0) {
@@ -547,106 +604,137 @@ export class AppHandle {
         appendHistory({ app: this.name, action: "click", ref: el.ref, method, ms: Date.now() - t0, ok: true });
         return { ok: true, method, ref: el.ref, frame: axRes.frame };
       }
-      // Fall through to coordinate click (postToPid in strict mode, or HID fallback)
+      // Fall through to coordinate click (postToPid/PostMessage in strict mode, or HID when foreground is enabled)
     }
 
     const pt = await this._resolveCoords(target, Boolean(opts.relative));
-    if (!strictBg && opts.activate !== false) {
-      await callHelper("window-op", { pid: this.pid, op: "focus" });
-      await this._runtime.sleep(100);
-    }
-    await pulseClick(pt.x, pt.y, `Clicking ${this.name}`);
-    const res = await callHelper("input", {
-      op: "click",
-      x: pt.x,
-      y: pt.y,
-      button,
-      count,
-      modifiers,
-      delivery: strictBg ? "pid" : "hid",
-      pid: this.pid
-    });
+    const runInput = async () => {
+      if (!strictBg && opts.activate !== false) {
+        await callHelper("window-op", { pid: this.pid, op: "focus", windowId });
+        await this._runtime.sleep(100);
+      }
+      await pulseClick(pt.x, pt.y, `Clicking ${this.name}`);
+      return callHelper("input", {
+        op: "click",
+        x: pt.x,
+        y: pt.y,
+        button,
+        count,
+        modifiers,
+        delivery: strictBg ? "pid" : "hid",
+        pid: this.pid,
+        windowId
+      });
+    };
+    const res = strictBg
+      ? await runInput()
+      : await this._runtime._withForegroundRestore({ ...opts, targetPid: this.pid, targetWindowId: windowId }, runInput);
+
+    const usedPid = strictBg || res?.delivery === "pid";
     const method = IS_WINDOWS
-      ? (strictBg ? "postmessage-pid" : "sendinput")
-      : (strictBg ? "cgevent-postToPid" : "cgevent");
+      ? (usedPid ? "postmessage-pid" : "sendinput")
+      : (usedPid ? "cgevent-postToPid" : "cgevent");
     appendHistory({ app: this.name, action: "click", x: pt.x, y: pt.y, button, count, method, ms: Date.now() - t0, ok: res.ok });
     if (!res.ok) throw new Error(res.error || "Click failed");
     return { ...res, method };
   }
 
   async doubleClick(target, opts = {}) {
-    return this.click(target, { ...opts, count: 2, background: opts.background === "strict" ? "strict" : false });
+    return this.click(target, { ...opts, count: 2 });
   }
 
   async rightClick(target, opts = {}) {
-    return this.click(target, { ...opts, button: "right", background: opts.background === "strict" ? "strict" : false });
+    return this.click(target, { ...opts, button: "right" });
   }
 
   async move(x, y, opts = {}) {
     this._assertAllowed();
     this._runtime._checkCancel();
-    const strictBg = isStrictBackground(opts);
+    const strictBg = resolveStrictBackground(opts, this._runtime._mode);
+    const windowId = opts.windowId ?? this._lastWindowId ?? undefined;
     const pt = await this._resolveCoords({ x, y }, Boolean(opts.relative));
     await glideCursor(pt.x, pt.y, `Moving in ${this.name}`);
-    return callHelper("input", { op: "move", x: pt.x, y: pt.y, delivery: strictBg ? "pid" : "hid", pid: this.pid });
+    const runInput = () =>
+      callHelper("input", { op: "move", x: pt.x, y: pt.y, delivery: strictBg ? "pid" : "hid", pid: this.pid, windowId });
+    if (strictBg) return runInput();
+    // Preserve intentional pointer position on explicit foreground move unless restoreCursor is requested
+    return this._runtime._withForegroundRestore(
+      { ...opts, restoreCursor: opts.restoreCursor === true, targetPid: this.pid, targetWindowId: windowId },
+      runInput
+    );
   }
 
   async drag(from, to, opts = {}) {
     this._assertAllowed();
     this._runtime._checkCancel();
-    const strictBg = isStrictBackground(opts);
+    const strictBg = resolveStrictBackground(opts, this._runtime._mode);
+    const windowId = opts.windowId ?? this._lastWindowId ?? undefined;
     const p1 = await this._resolveCoords(from, Boolean(opts.relative));
     const p2 = await this._resolveCoords(to, Boolean(opts.relative));
-    if (!strictBg && opts.activate !== false) {
-      await callHelper("window-op", { pid: this.pid, op: "focus" });
-      await this._runtime.sleep(100);
-    }
-    await glideCursor(p1.x, p1.y, `Dragging in ${this.name}`);
-    const res = await callHelper("input", {
-      op: "drag",
-      fromX: p1.x,
-      fromY: p1.y,
-      toX: p2.x,
-      toY: p2.y,
-      durationMs: opts.durationMs ?? 260,
-      delivery: strictBg ? "pid" : "hid",
-      pid: this.pid
-    });
-    await glideCursor(p2.x, p2.y, `Dragging in ${this.name}`);
-    appendHistory({ app: this.name, action: "drag", from: p1, to: p2, delivery: strictBg ? "pid" : "hid", ok: res.ok });
+    const runInput = async () => {
+      if (!strictBg && opts.activate !== false) {
+        await callHelper("window-op", { pid: this.pid, op: "focus", windowId });
+        await this._runtime.sleep(100);
+      }
+      await glideCursor(p1.x, p1.y, `Dragging in ${this.name}`);
+      const r = await callHelper("input", {
+        op: "drag",
+        fromX: p1.x,
+        fromY: p1.y,
+        toX: p2.x,
+        toY: p2.y,
+        durationMs: opts.durationMs ?? 260,
+        delivery: strictBg ? "pid" : "hid",
+        pid: this.pid,
+        windowId
+      });
+      await glideCursor(p2.x, p2.y, `Dragging in ${this.name}`);
+      return r;
+    };
+    const res = strictBg
+      ? await runInput()
+      : await this._runtime._withForegroundRestore({ ...opts, targetPid: this.pid, targetWindowId: windowId }, runInput);
+    appendHistory({ app: this.name, action: "drag", from: p1, to: p2, delivery: res?.delivery || (strictBg ? "pid" : "hid"), ok: res.ok });
     return res;
   }
 
   async scroll(dx = 0, dy = -120, opts = {}) {
     this._assertAllowed();
     this._runtime._checkCancel();
-    const strictBg = isStrictBackground(opts);
+    const strictBg = resolveStrictBackground(opts, this._runtime._mode);
+    const windowId = opts.windowId ?? this._lastWindowId ?? undefined;
     let pt = null;
     if (opts.at) {
       pt = await this._resolveCoords(opts.at, Boolean(opts.relative));
     } else {
       const wins = await this.windows();
-      const primary = wins.find((w) => w.onScreen) || wins[0];
+      const primary = (windowId && wins.find((w) => w.windowId === windowId)) || wins.find((w) => w.onScreen) || wins[0];
       if (primary?.bounds) {
         pt = { x: primary.bounds.x + primary.bounds.width / 2, y: primary.bounds.y + primary.bounds.height / 2 };
       }
     }
-    if (!strictBg && opts.activate !== false) {
-      await callHelper("window-op", { pid: this.pid, op: "focus" });
-      await this._runtime.sleep(80);
-    }
-    if (pt) await glideCursor(pt.x, pt.y, `Scrolling ${this.name}`);
-    const res = await callHelper("input", {
-      op: "scroll",
-      dx: Math.round(dx),
-      dy: Math.round(dy),
-      x: pt?.x,
-      y: pt?.y,
-      unit: opts.unit || "pixel",
-      delivery: strictBg ? "pid" : "hid",
-      pid: this.pid
-    });
-    appendHistory({ app: this.name, action: "scroll", dx, dy, delivery: strictBg ? "pid" : "hid", ok: res.ok });
+    const runInput = async () => {
+      if (!strictBg && opts.activate !== false) {
+        await callHelper("window-op", { pid: this.pid, op: "focus", windowId });
+        await this._runtime.sleep(80);
+      }
+      if (pt) await glideCursor(pt.x, pt.y, `Scrolling ${this.name}`);
+      return callHelper("input", {
+        op: "scroll",
+        dx: Math.round(dx),
+        dy: Math.round(dy),
+        x: pt?.x,
+        y: pt?.y,
+        unit: opts.unit || "pixel",
+        delivery: strictBg ? "pid" : "hid",
+        pid: this.pid,
+        windowId
+      });
+    };
+    const res = strictBg
+      ? await runInput()
+      : await this._runtime._withForegroundRestore({ ...opts, targetPid: this.pid, targetWindowId: windowId }, runInput);
+    appendHistory({ app: this.name, action: "scroll", dx, dy, delivery: res?.delivery || (strictBg ? "pid" : "hid"), ok: res.ok });
     return res;
   }
 
@@ -655,93 +743,130 @@ export class AppHandle {
     this._runtime._checkCancel();
     const t0 = Date.now();
     const str = String(text ?? "");
-    const preferBackground = opts.background !== false;
-    const strictBg = isStrictBackground(opts);
+    const preferBackground = resolvePreferBackground(opts, this._runtime._mode);
+    const strictBg = resolveStrictBackground(opts, this._runtime._mode);
+    const windowId = opts.windowId ?? this._lastWindowId ?? undefined;
 
+    let refEl = null;
+    let targetPoint = null;
     if (opts.ref) {
-      const el = this._resolveTargetElement(opts.ref);
-      if (el && preferBackground && !opts.submit && !opts.paste) {
-        const axRes = await callHelper("ax-action", { pid: this.pid, path: el.path, action: "setValue", value: str });
+      refEl = this._resolveTargetElement(opts.ref);
+      if (refEl && preferBackground && !opts.submit && !opts.paste) {
+        const axRes = await callHelper("ax-action", { pid: this.pid, path: refEl.path, action: "setValue", value: str });
         if (axRes.ok) {
           const method = IS_WINDOWS ? "uia-background" : "ax-background";
-          appendHistory({ app: this.name, action: "type", ref: el.ref, length: str.length, method, ms: Date.now() - t0, ok: true });
-          return { ok: true, method, ref: el.ref, length: str.length };
+          appendHistory({ app: this.name, action: "type", ref: refEl.ref, length: str.length, method, ms: Date.now() - t0, ok: true });
+          return { ok: true, method, ref: refEl.ref, length: str.length };
         }
       }
-      if (strictBg) {
-        await callHelper("ax-action", { pid: this.pid, path: el.path, action: "focus" });
-        await this._runtime.sleep(60);
-      } else {
-        // Fallback: focus element via click
-        await this.click(el, { background: false });
-        await this._runtime.sleep(80);
+      if (refEl?.center) {
+        targetPoint = refEl.center;
       }
-    } else if (!strictBg && opts.activate !== false) {
-      await callHelper("window-op", { pid: this.pid, op: "focus" });
-      await this._runtime.sleep(80);
     }
 
     const delivery = strictBg ? "pid" : "hid";
-    if (opts.clear) {
-      await callHelper("input", { op: "key", key: "a", modifiers: [PRIMARY_MODIFIER], delivery, pid: this.pid });
-      await this._runtime.sleep(30);
-      await callHelper("input", { op: "key", key: "backspace", delivery, pid: this.pid });
-      await this._runtime.sleep(30);
-    }
+    const targetPayload = {
+      delivery,
+      pid: this.pid,
+      windowId,
+      ...(targetPoint ? { x: targetPoint.x, y: targetPoint.y } : {})
+    };
 
-    if (opts.paste) {
-      const prevClip = await this._runtime.clipboard.read();
-      try {
-        await this._runtime.clipboard.write(str);
-        await this._runtime.sleep(60);
-        const pasteRes = await callHelper("input", { op: "key", key: "v", modifiers: [PRIMARY_MODIFIER], delivery, pid: this.pid });
-        await this._runtime.sleep(120);
-        if (opts.submit) {
-          await callHelper("input", { op: "key", key: "enter", delivery, pid: this.pid });
+    const runInput = async () => {
+      if (refEl) {
+        if (strictBg) {
+          await callHelper("ax-action", { pid: this.pid, path: refEl.path, action: "focus", preserveForeground: true });
+          await this._runtime.sleep(60);
+        } else {
+          // Fallback: focus element via foreground click (outer restore handles focus & cursor once)
+          await this.click(refEl, {
+            foreground: true,
+            activate: opts.activate,
+            windowId,
+            restoreFocus: false,
+            restoreCursor: false
+          });
+          await this._runtime.sleep(80);
         }
-        const method = strictBg ? (IS_WINDOWS ? "paste-pid" : "paste-postToPid") : "paste";
-        appendHistory({ app: this.name, action: "type", length: str.length, submit: Boolean(opts.submit), method, ms: Date.now() - t0, ok: pasteRes.ok });
-        if (!pasteRes.ok) throw new Error(pasteRes.error || "Paste failed");
-        return { ...pasteRes, method, length: str.length };
-      } finally {
-        await this._runtime.clipboard.write(prevClip).catch(() => {});
+      } else if (!strictBg && opts.activate !== false) {
+        await callHelper("window-op", { pid: this.pid, op: "focus", windowId });
+        await this._runtime.sleep(80);
       }
-    }
 
-    const res = await callHelper("input", { op: "type", text: str, delayMs: opts.delayMs ?? 8, delivery, pid: this.pid });
-    if (opts.submit) {
-      await this._runtime.sleep(40);
-      await callHelper("input", { op: "key", key: "enter", delivery, pid: this.pid });
-    }
-    const method = IS_WINDOWS
-      ? (strictBg ? "postmessage-pid" : "sendinput")
-      : (strictBg ? "cgevent-postToPid" : "cgevent");
-    appendHistory({ app: this.name, action: "type", length: str.length, submit: Boolean(opts.submit), method, ms: Date.now() - t0, ok: res.ok });
-    if (!res.ok) throw new Error(res.error || "Type failed");
-    return { ...res, method };
+      if (opts.clear) {
+        await callHelper("input", { op: "key", key: "a", modifiers: [PRIMARY_MODIFIER], ...targetPayload });
+        await this._runtime.sleep(30);
+        await callHelper("input", { op: "key", key: "backspace", ...targetPayload });
+        await this._runtime.sleep(30);
+      }
+
+      if (opts.paste) {
+        const prevClip = await this._runtime.clipboard.read();
+        try {
+          await this._runtime.clipboard.write(str);
+          await this._runtime.sleep(60);
+          const pasteRes = await callHelper("input", { op: "key", key: "v", modifiers: [PRIMARY_MODIFIER], ...targetPayload });
+          await this._runtime.sleep(120);
+          if (opts.submit) {
+            await callHelper("input", { op: "key", key: "enter", ...targetPayload });
+          }
+          const usedPid = strictBg || pasteRes?.delivery === "pid";
+          const method = usedPid ? (IS_WINDOWS ? "paste-pid" : "paste-postToPid") : "paste";
+          appendHistory({ app: this.name, action: "type", length: str.length, submit: Boolean(opts.submit), method, ms: Date.now() - t0, ok: pasteRes.ok });
+          if (!pasteRes.ok) throw new Error(pasteRes.error || "Paste failed");
+          return { ...pasteRes, method, length: str.length };
+        } finally {
+          await this._runtime.clipboard.write(prevClip).catch(() => {});
+        }
+      }
+
+      const res = await callHelper("input", { op: "type", text: str, delayMs: opts.delayMs ?? 8, ...targetPayload });
+      if (opts.submit) {
+        await this._runtime.sleep(40);
+        await callHelper("input", { op: "key", key: "enter", ...targetPayload });
+      }
+      const usedPid = strictBg || res?.delivery === "pid";
+      const method = IS_WINDOWS
+        ? (usedPid ? "postmessage-pid" : "sendinput")
+        : (usedPid ? "cgevent-postToPid" : "cgevent");
+      appendHistory({ app: this.name, action: "type", length: str.length, submit: Boolean(opts.submit), method, ms: Date.now() - t0, ok: res.ok });
+      if (!res.ok) throw new Error(res.error || "Type failed");
+      return { ...res, method };
+    };
+
+    return strictBg
+      ? runInput()
+      : this._runtime._withForegroundRestore({ ...opts, targetPid: this.pid, targetWindowId: windowId }, runInput);
   }
 
   async paste(text, opts = {}) {
-    return this.type(text, { ...opts, paste: true, background: opts.background === "strict" ? "strict" : false });
+    return this.type(text, { ...opts, paste: true });
   }
 
   async press(key, opts = {}) {
     this._assertAllowed();
     this._runtime._checkCancel();
-    const strictBg = isStrictBackground(opts);
-    if (!strictBg && opts.activate !== false) {
-      await callHelper("window-op", { pid: this.pid, op: "focus" });
-      await this._runtime.sleep(60);
-    }
-    const res = await callHelper("input", {
-      op: "key",
-      key,
-      modifiers: opts.modifiers || [],
-      repeat: opts.repeat || 1,
-      delivery: strictBg ? "pid" : "hid",
-      pid: this.pid
-    });
-    appendHistory({ app: this.name, action: "press", key, modifiers: opts.modifiers || [], delivery: strictBg ? "pid" : "hid", ok: res.ok });
+    const strictBg = resolveStrictBackground(opts, this._runtime._mode);
+    const windowId = opts.windowId ?? this._lastWindowId ?? undefined;
+    const runInput = async () => {
+      if (!strictBg && opts.activate !== false) {
+        await callHelper("window-op", { pid: this.pid, op: "focus", windowId });
+        await this._runtime.sleep(60);
+      }
+      return callHelper("input", {
+        op: "key",
+        key,
+        modifiers: opts.modifiers || [],
+        repeat: opts.repeat || 1,
+        delivery: strictBg ? "pid" : "hid",
+        pid: this.pid,
+        windowId
+      });
+    };
+    const res = strictBg
+      ? await runInput()
+      : await this._runtime._withForegroundRestore({ ...opts, targetPid: this.pid, targetWindowId: windowId }, runInput);
+    appendHistory({ app: this.name, action: "press", key, modifiers: opts.modifiers || [], delivery: res?.delivery || (strictBg ? "pid" : "hid"), ok: res.ok });
     if (!res.ok) throw new Error(res.error || "Key press failed");
     return res;
   }
@@ -892,6 +1017,8 @@ export class CuaRuntime {
     this._sink = outputSink;
     this._docsShown = { state: false, app: false, browser: false };
     this._appsByPid = new Map();
+    this._mode = defaultRuntimeMode();
+    this._restoreDepth = 0;
     this.clipboard = {
       read: async () => {
         const res = await callHelper("clipboard", { op: "read" });
@@ -930,6 +1057,90 @@ export class CuaRuntime {
         return p;
       }
     };
+  }
+
+  getMode() {
+    return { ...this._mode };
+  }
+
+  setMode(patch = {}) {
+    if (patch && typeof patch === "object") {
+      if (patch.background !== undefined) {
+        this._mode.background = normalizeBackgroundMode(patch.background, this._mode.background);
+      }
+      if (patch.restoreFocus !== undefined) {
+        this._mode.restoreFocus = Boolean(patch.restoreFocus);
+      }
+      if (patch.restoreCursor !== undefined) {
+        this._mode.restoreCursor = Boolean(patch.restoreCursor);
+      }
+    }
+    return this.getMode();
+  }
+
+  async _withForegroundRestore(opts = {}, fn) {
+    if (this._restoreDepth > 0 || opts.keepFocus === true) {
+      return fn();
+    }
+    const wantFocus = opts.restoreFocus ?? this._mode.restoreFocus;
+    const wantCursor = opts.restoreCursor ?? this._mode.restoreCursor;
+    if (!wantFocus && !wantCursor) {
+      return fn();
+    }
+    let ctx = null;
+    try {
+      ctx = await callHelper("window-op", { op: "captureContext" }, 3000);
+    } catch {}
+
+    this._restoreDepth += 1;
+    try {
+      return await fn();
+    } finally {
+      this._restoreDepth -= 1;
+      if (ctx?.ok) {
+        const sameTargetPid = opts.targetPid && ctx.frontmostPid && Number(ctx.frontmostPid) === Number(opts.targetPid);
+        const sameTargetWin =
+          opts.targetWindowId && ctx.frontmostHwnd && Number(ctx.frontmostHwnd) === Number(opts.targetWindowId);
+        const shouldRestoreFocus = Boolean(
+          wantFocus &&
+            (ctx.frontmostHwnd || ctx.frontmostPid) &&
+            !(sameTargetPid && (!opts.targetWindowId || !ctx.frontmostHwnd || sameTargetWin))
+        );
+        const shouldRestoreCursor = Boolean(
+          wantCursor && ctx.mouse && typeof ctx.mouse.x === "number" && typeof ctx.mouse.y === "number"
+        );
+        if (shouldRestoreFocus || shouldRestoreCursor) {
+          await new Promise((r) => setTimeout(r, 35));
+          try {
+            await callHelper(
+              "window-op",
+              {
+                op: "restoreContext",
+                restoreFocus: shouldRestoreFocus,
+                restoreCursor: shouldRestoreCursor,
+                pid: ctx.frontmostPid || 0,
+                hwnd: ctx.frontmostHwnd || 0,
+                x: ctx.mouse?.x,
+                y: ctx.mouse?.y
+              },
+              3000,
+              { ignoreCancel: true }
+            );
+          } catch {}
+        }
+      }
+    }
+  }
+
+  async withForeground(fn, opts = {}) {
+    if (typeof fn !== "function") throw new Error("withForeground(fn, opts) requires a callback function.");
+    const prevBg = this._mode.background;
+    this._mode.background = opts.background ? normalizeBackgroundMode(opts.background, "foreground") : "foreground";
+    try {
+      return await this._withForegroundRestore(opts, fn);
+    } finally {
+      this._mode.background = prevBg;
+    }
   }
 
   _checkCancel() {
@@ -1100,10 +1311,10 @@ export class CuaRuntime {
     return res;
   }
 
-  async open(target) {
+  async open(target, opts = {}) {
     this._checkCancel();
-    const res = await callHelper("app-op", { op: "open", target: String(target) });
-    appendHistory({ action: "open", target: String(target), ok: res.ok });
+    const res = await callHelper("app-op", { op: "open", target: String(target), activate: Boolean(opts.activate) });
+    appendHistory({ action: "open", target: String(target), activate: Boolean(opts.activate), ok: res.ok });
     return res;
   }
 
@@ -1181,7 +1392,7 @@ export class CuaRuntime {
 
   async createBrowserTab(browserName, url, opts = {}) {
     const browser = await this.getBrowser({ name: browserName || "chrome", quiet: true });
-    const tab = await browser.createTab(url);
+    const tab = await browser.createTab(url, opts);
     const out = [];
     if (!this._docsShown.browser && !opts.quiet) {
       this._docsShown.browser = true;

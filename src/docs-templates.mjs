@@ -27,7 +27,9 @@ All variables declared with \`let\` / \`const\` / \`var\` persist across \`js\` 
 - \`await cua.checkPermissions({ prompt: false })\` — Check OS accessibility & screen capture permissions.
 - \`await cua.screenshot({ displayIndex: 0, crop, maxDimension: 1600, emit: true })\` — Capture full display.
 - \`await cua.clipboard.read()\` / \`await cua.clipboard.write(text)\`
-- \`await cua.open(urlOrPath)\`, \`await cua.launchApp(name)\`, \`await cua.quitApp(name)\`
+- \`await cua.open(urlOrPath, { activate: false })\`, \`await cua.launchApp(name, { activate: false })\`, \`await cua.quitApp(name)\`
+- \`cua.getMode()\` / \`cua.setMode({ background: "strict" | "auto" | "foreground", restoreFocus: true, restoreCursor: true })\` — Default mode is **strict background** (never raises windows or moves the physical mouse cursor).
+- \`await cua.withForeground(async () => { ... }, { restoreFocus: true, restoreCursor: true })\` — Run a multi-step foreground fallback batch and restore the user's previous active window & cursor once at the end.
 - \`await cua.sleep(ms)\` — Cancel-aware sleep (aborts immediately if user presses Esc).
 - \`await cua.requestTakeover(reason)\` — Pause & hand control back to the user (for login, 2FA, CAPTCHA, or sensitive approval).
 - \`cua.permissions.list()\` / \`cua.permissions.allow(app)\` / \`cua.permissions.deny(app)\`
@@ -42,7 +44,7 @@ All variables declared with \`let\` / \`const\` / \`var\` persist across \`js\` 
 export const DOC_APP = `
 # AppHandle API (\`app\`)
 
-Prefer **background ${TREE_TECH} actions** first (passing \`"@e12"\` refs or \`ElementHandle\`) so windows don't steal focus unnecessarily. Coordinate \`${FG_INPUT_TECH}\` fallback happens automatically when an app doesn't support direct accessibility actions.
+All actions run in **strict background mode by default** (direct ${TREE_TECH} actions first, then \`${BG_INPUT_TECH}\`) so windows are **not** raised and the user's physical mouse cursor/focus are **not** stolen. Only escalate with \`{ foreground: true }\` (or \`cua.withForeground(...)\`) when an app genuinely ignores background input — and when escalated, the previous active window and mouse cursor are restored automatically unless \`{ keepFocus: true }\` or \`{ restoreFocus: false, restoreCursor: false }\` is passed.
 
 ## Inspection & Querying
 - \`await app.snapshot({ windowIndex, windowTitle, windowId, maxDepth: 12, maxElements: 450, interactiveOnly: false })\` — Capture fresh ${TREE_TECH} tree with \`@e1\`, \`@e2\`... refs.
@@ -53,16 +55,16 @@ Prefer **background ${TREE_TECH} actions** first (passing \`"@e12"\` refs or \`E
 - \`await app.ocr({ windowId, languages: ["ko-KR", "en-US"] })\` — Run ${OCR_TECH} on the app window and get text + logical bounding boxes (ideal for canvas/custom UIs).
 - \`await app.waitFor(query, { timeoutMs: 10000, intervalMs: 400 })\` — Poll snapshots until an element matches.
 
-## Actions (Background ${TREE_TECH} first, \`postToPid\` strict background, or ${FG_INPUT_TECH} fallback)
-- \`await app.click(refOrElOrCoords, { button: "left"|"right"|"middle", count: 1, modifiers: [], background: true | "strict" | false, postToPid: false, relative: false })\`
-  - \`background: true\` (default): tries direct background accessibility action first without stealing focus, then falls back to window focus + HID click.
-  - \`background: "strict"\` or \`postToPid: true\`: never steals focus or moves the physical cursor; injects events directly into the target app PID via \`${BG_INPUT_TECH}\`.
-- \`await app.doubleClick(target, opts)\` / \`await app.rightClick(target, opts)\`
-- \`await app.type(text, { ref, clear: false, submit: false, paste: false, background: true | "strict" | false, postToPid: false, delayMs: 8 })\` — Full Unicode typing (\`paste: true\` or \`await app.paste(text)\` preserves clipboard and uses ${PASTE_HOTKEY} for custom-IME editors like Hancom HWP / Office).
-- \`await app.press(key, { modifiers: [], repeat: 1, activate: true, postToPid: false })\` — e.g. \`"enter"\`, \`"tab"\`, \`"escape"\`, \`"up"\`, \`"f5"\`.
-- \`await app.hotkey("${SAVE_HOTKEY}", { postToPid: false })\` — Shortcut parser (\`ctrl\`, \`cmd\`/\`win\`, \`alt\`/\`opt\`, \`shift\`).
-- \`await app.menu(["File", "Save"])\` or \`await app.menu({ list: true })\` — Trigger app menu bar items.
-- \`await app.move(x, y, { relative: false, postToPid: false })\`, \`await app.drag(from, to, { durationMs: 260, postToPid: false })\`, \`await app.scroll(dx, dy, { at, unit: "pixel"|"line", postToPid: false })\`
+## Actions (Strict background by default: ${TREE_TECH} → \`${BG_INPUT_TECH}\`; explicit \`{ foreground: true }\` fallback)
+- \`await app.click(refOrElOrCoords, { button: "left"|"right"|"middle", count: 1, modifiers: [], background: "strict" | "auto" | false, foreground: false, restoreFocus: true, restoreCursor: true, keepFocus: false, relative: false })\`
+  - **Default (\`"strict"\`)**: tries direct background accessibility action first, then injects directly into the target PID/window via \`${BG_INPUT_TECH}\` without raising the window or moving the physical cursor.
+  - **\`{ foreground: true }\`** (or \`{ background: false }\` / \`{ activate: true }\`): activates target window and sends \`${FG_INPUT_TECH}\`, then automatically restores the previous active window & cursor position.
+- \`await app.doubleClick(target, opts)\` / \`await app.rightClick(target, opts)\` — Also run in strict background by default.
+- \`await app.type(text, { ref, clear: false, submit: false, paste: false, background: "strict" | "auto" | false, foreground: false, delayMs: 8 })\` — Direct \`setValue\` first when \`ref\` is given, then background PID typing (\`paste: true\` or \`await app.paste(text)\` preserves clipboard and uses ${PASTE_HOTKEY}; pass \`{ foreground: true }\` only if the app ignores background input).
+- \`await app.press(key, { modifiers: [], repeat: 1, foreground: false, restoreFocus: true })\` — e.g. \`"enter"\`, \`"tab"\`, \`"escape"\`, \`"up"\`, \`"f5"\`.
+- \`await app.hotkey("${SAVE_HOTKEY}", { foreground: false })\` — Shortcut parser (\`ctrl\`, \`cmd\`/\`win\`, \`alt\`/\`opt\`, \`shift\`).
+- \`await app.menu(["File", "Save"])\` or \`await app.menu({ list: true })\` — Trigger app menu bar items in the background.
+- \`await app.move(x, y, { relative: false, foreground: false })\`, \`await app.drag(from, to, { durationMs: 260, foreground: false })\`, \`await app.scroll(dx, dy, { at, unit: "pixel"|"line", foreground: false })\`
 
 ## Window Control
 - \`await app.focus(winOpts)\`, \`await app.moveWindow(x, y, winOpts)\`, \`await app.resizeWindow(w, h, winOpts)\`, \`await app.minimizeWindow(winOpts)\`, \`await app.closeWindow(winOpts)\`, \`await app.fullscreenWindow(value, winOpts)\`

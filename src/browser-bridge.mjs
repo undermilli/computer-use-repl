@@ -386,11 +386,16 @@ export class TabHandle {
     }
     if (IS_WINDOWS || this.backend === "window") {
       const app = await this._getBrowserApp();
-      await app.focus(this.windowId ? { windowId: this.windowId } : {});
-      await this._runtime.sleep(100);
-      await app.hotkey("ctrl+l");
-      await this._runtime.sleep(80);
-      await app.paste(String(url), { submit: true });
+      await this._runtime._withForegroundRestore(
+        { targetPid: app.pid, targetWindowId: this.windowId || undefined },
+        async () => {
+          await app.focus(this.windowId ? { windowId: this.windowId } : {});
+          await this._runtime.sleep(100);
+          await app.hotkey("ctrl+l", { foreground: true, restoreFocus: false, restoreCursor: false });
+          await this._runtime.sleep(80);
+          await app.paste(String(url), { submit: true, foreground: true, restoreFocus: false, restoreCursor: false });
+        }
+      );
       this.url = url;
       return { ok: true, url, backend: "window" };
     }
@@ -458,9 +463,14 @@ export class TabHandle {
     }
     if (IS_WINDOWS || this.backend === "window") {
       const app = await this._getBrowserApp();
-      await app.focus(this.windowId ? { windowId: this.windowId } : {});
-      await this._runtime.sleep(80);
-      await app.hotkey("ctrl+w");
+      await this._runtime._withForegroundRestore(
+        { targetPid: app.pid, targetWindowId: this.windowId || undefined },
+        async () => {
+          await app.focus(this.windowId ? { windowId: this.windowId } : {});
+          await this._runtime.sleep(80);
+          await app.hotkey("ctrl+w", { foreground: true, restoreFocus: false, restoreCursor: false });
+        }
+      );
       return { ok: true, closed: true, backend: "window" };
     }
     const appName = appNameForBrowser(this.browser);
@@ -520,8 +530,10 @@ export class BrowserHandle {
     return new TabHandle(match, this._runtime);
   }
 
-  async createTab(url) {
+  async createTab(url, opts = {}) {
     this._runtime._checkCancel();
+    const shouldActivate = opts.activate === true;
+    const selectInWindow = opts.background === true ? false : (opts.selectTab ?? shouldActivate);
     const cdp = await discoverCdpTargets(this.name);
     if (cdp) {
       let res = await fetch(`http://127.0.0.1:${cdp.port}/json/new?${encodeURIComponent(url)}`, { method: "PUT" });
@@ -546,18 +558,25 @@ export class BrowserHandle {
     }
 
     if (IS_WINDOWS) {
-      const exe = findWindowsBrowserExe(this.name);
-      try {
-        const child = spawn(exe, [String(url)], {
-          detached: true,
-          stdio: "ignore",
-          windowsHide: true
-        });
-        child.unref();
-      } catch {
-        await this._runtime.open(String(url));
+      const launchWinBrowser = async () => {
+        const exe = findWindowsBrowserExe(this.name);
+        try {
+          const child = spawn(exe, [String(url)], {
+            detached: true,
+            stdio: "ignore",
+            windowsHide: true
+          });
+          child.unref();
+        } catch {
+          await this._runtime.open(String(url), { activate: shouldActivate });
+        }
+        await this._runtime.sleep(800);
+      };
+      if (!shouldActivate && typeof this._runtime?._withForegroundRestore === "function") {
+        await this._runtime._withForegroundRestore({ restoreFocus: true, restoreCursor: false }, launchWinBrowser);
+      } else {
+        await launchWinBrowser();
       }
-      await this._runtime.sleep(800);
       const tabs = await this.listTabs();
       const matched = tabs[0] || {
         id: `win:${this.name}:${Date.now()}`,
@@ -575,13 +594,15 @@ export class BrowserHandle {
         ? `tell application "${this.appName}"
              if (count of windows) is 0 then make new document
              set newTab to make new tab at end of tabs of front window with properties {URL:"${esc}"}
-             set current tab of front window to newTab
+             ${selectInWindow ? "set current tab of front window to newTab" : ""}
+             ${shouldActivate ? "activate" : ""}
              return "1\t" & (count of tabs of front window)
            end tell`
         : `tell application "${this.appName}"
              if (count of windows) is 0 then make new window
              set newTab to make new tab at end of tabs of front window with properties {URL:"${esc}"}
-             set active tab index of front window to (count of tabs of front window)
+             ${selectInWindow ? "set active tab index of front window to (count of tabs of front window)" : ""}
+             ${shouldActivate ? "activate" : ""}
              return "1\t" & (count of tabs of front window)
            end tell`;
     const pos = await runOsascript(script);

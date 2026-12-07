@@ -27,7 +27,7 @@ Designed for Antigravity (local desktop App, CLI, and IDE) and also usable with 
 - **Progressive Documentation**: Calling an entry point (`await cua.getState()` or `let app = await cua.getApp("Notepad")` / `cua.getApp("Notes")`) returns OS-aware API docs plus live UI state — keeping system prompts compact.
 - **Background-First Native Control (macOS & Windows)**:
   - **Accessibility / UI Automation Tree**: Reads UI trees (including Electron/Chromium apps) and performs background actions (`AXPress`/`AXSetValue` on macOS; UIA `Invoke`/`SetValue`/`Toggle`/`Select`/`Focus` on Windows) without stealing window focus.
-  - **Strict Background Input (`{ background: "strict" }` / `{ postToPid: true }`)**: Delivers mouse, keyboard, and scroll events directly to the target process (`CGEventPostToPid` on macOS, `PostMessage`/`SendMessage` on Windows) without focusing the window or moving the physical cursor.
+  - **Strict Background Input by Default**: All actions run without raising windows or moving the physical cursor (`CGEventPostToPid` on macOS, window/child-targeted `PostMessage`/`SendMessageTimeout` on Windows) unless `{ foreground: true }` is explicitly requested. When foreground escalation is needed (for apps that ignore background input), the user's previous active window and mouse cursor position are automatically restored afterward (configurable via `cua.setMode(...)`, `cua.withForeground(...)`, or `CUA_REPL_DEFAULT_BACKGROUND` / `CUA_REPL_RESTORE_FOCUS` / `CUA_REPL_RESTORE_CURSOR`).
   - **Full Unicode & Clipboard-Safe Paste (`app.paste(text)` / `{ paste: true }`)**: Supports full Unicode/CJK typing (`KEYEVENTF_UNICODE` on Windows, Unicode `CGEvent` on macOS), plus clipboard-preserving paste (`Ctrl+V` on Windows, `Cmd+V` on macOS) for custom-IME editors (such as Hancom Office HWP or Microsoft Office).
 - **Background Window Capture + Clean Set-of-Mark**: Captures individual windows even when occluded (`ScreenCaptureKit` on macOS, `PrintWindow` `PW_RENDERFULLCONTENT` on Windows). `annotate: true` draws collision-avoided `@eN` boxes on clickable/input controls only.
 - **Multilingual Built-in OCR**: Uses Apple `VNRecognizeTextRequest` on macOS and WinRT `Windows.Media.Ocr.OcrEngine` on Windows (`en-US`, `ko-KR`, configurable) to extract text and screen coordinates for canvas/custom UIs.
@@ -123,11 +123,13 @@ if (btn) await btn.click();
 await app.screenshot({ annotate: true });
 const ocr = await app.ocr({ languages: ["en-US", "ko-KR"] });
 
-// 5. Strict background input (never steals focus or moves physical cursor)
-await app.scroll(0, -120, { background: "strict" });
+// 5. Strict background input is the default (never steals focus or moves physical cursor)
+await app.scroll(0, -120);
 
-// 6. Full Unicode typing or clipboard-preserving paste (Ctrl+V on Windows / Cmd+V on macOS)
-await app.paste("Hello from Computer Use REPL.");
+// 6. Explicit foreground escalation (only when an app ignores background input) auto-restores previous window & cursor
+await cua.withForeground(async () => {
+  await app.paste("Hello from Computer Use REPL.");
+});
 ```
 
 ---

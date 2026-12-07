@@ -492,7 +492,14 @@ func cmdAxAction(_ req: [String: Any]) {
             ])
         }
     case "focus":
+        let preserveFg = (req["preserveForeground"] as? Bool) ?? false
+        let prevPid = preserveFg ? NSWorkspace.shared.frontmostApplication?.processIdentifier : nil
         let err = AXUIElementSetAttributeValue(el, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+        if preserveFg, let p = prevPid, p > 0,
+           NSWorkspace.shared.frontmostApplication?.processIdentifier != p,
+           let prevApp = NSRunningApplication(processIdentifier: p) {
+            _ = prevApp.activate(options: [])
+        }
         emitJSON([
             "ok": err == .success,
             "axError": Int(err.rawValue),
@@ -594,10 +601,49 @@ func cmdMenu(_ req: [String: Any]) {
 }
 
 func cmdWindowOp(_ req: [String: Any]) {
+    guard let op = req["op"] as? String else {
+        emitError("Missing op", code: "ERR_INVALID_ARGS")
+    }
+    if op == "captureContext" {
+        let front = NSWorkspace.shared.frontmostApplication
+        let mouseLoc = CGEvent(source: nil)?.location ?? .zero
+        emitJSON([
+            "ok": true,
+            "op": op,
+            "frontmostPid": Int(front?.processIdentifier ?? 0),
+            "frontmostApp": front?.localizedName ?? "",
+            "mouse": ["x": Double(mouseLoc.x), "y": Double(mouseLoc.y)]
+        ])
+    }
+    if op == "restoreContext" {
+        let restoreCursor = (req["restoreCursor"] as? Bool) ?? false
+        let restoreFocus = (req["restoreFocus"] as? Bool) ?? false
+        var cursorRestored = false
+        var focusRestored = false
+        if restoreCursor, let x = req["x"] as? Double, let y = req["y"] as? Double {
+            let err = CGWarpMouseCursorPosition(CGPoint(x: x, y: y))
+            cursorRestored = (err == .success)
+        }
+        if restoreFocus, let targetPid = req["pid"] as? Int, targetPid > 0 {
+            let curPid = Int(NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0)
+            if curPid != targetPid, let app = NSRunningApplication(processIdentifier: pid_t(targetPid)) {
+                focusRestored = app.activate(options: [])
+            } else if curPid == targetPid {
+                focusRestored = true
+            }
+        }
+        emitJSON([
+            "ok": true,
+            "op": op,
+            "cursorRestored": cursorRestored,
+            "focusRestored": focusRestored
+        ])
+    }
+
     guard AXIsProcessTrusted() else {
         emitError("Accessibility permission not granted.", code: "ERR_NO_AX_PERMISSION")
     }
-    guard let pidInt = req["pid"] as? Int, let op = req["op"] as? String else {
+    guard let pidInt = req["pid"] as? Int else {
         emitError("Missing pid or op", code: "ERR_INVALID_ARGS")
     }
     let pid = pid_t(pidInt)
@@ -618,7 +664,7 @@ func cmdWindowOp(_ req: [String: Any]) {
     case "focus":
         if let running = NSRunningApplication(processIdentifier: pid) {
             running.unhide()
-            running.activate(options: [.activateAllWindows])
+            running.activate(options: [])
         }
         if let w = win {
             _ = AXUIElementSetAttributeValue(w, kAXMinimizedAttribute as CFString, kCFBooleanFalse)
@@ -736,7 +782,7 @@ func cmdInput(_ req: [String: Any]) {
     guard let op = req["op"] as? String else {
         emitError("Missing input op", code: "ERR_INVALID_ARGS")
     }
-    let delivery = (req["delivery"] as? String) ?? "hid"
+    let delivery = (req["delivery"] as? String) ?? "pid"
     let targetPid: pid_t? = (delivery == "pid") ? (req["pid"] as? Int).map { pid_t($0) } : nil
     let src = CGEventSource(stateID: .hidSystemState)
 
@@ -1330,10 +1376,22 @@ func cmdAppOp(_ req: [String: Any]) {
         guard let target = req["target"] as? String else {
             emitError("Missing target", code: "ERR_INVALID_ARGS")
         }
+        let activate = (req["activate"] as? Bool) ?? false
         let url = target.contains("://") ? URL(string: target) : URL(fileURLWithPath: target)
         guard let u = url else { emitError("Invalid URL/path", code: "ERR_INVALID_ARGS") }
-        let ok = ws.open(u)
-        emitJSON(["ok": ok, "target": target])
+        let config = NSWorkspace.OpenConfiguration()
+        config.activates = activate
+        let sem = DispatchSemaphore(value: 0)
+        var openErr: Error? = nil
+        ws.open(u, configuration: config) { _, err in
+            openErr = err
+            sem.signal()
+        }
+        _ = sem.wait(timeout: .now() + 10)
+        if let err = openErr {
+            emitError("Failed to open \(target): \(err.localizedDescription)", code: "ERR_OPEN")
+        }
+        emitJSON(["ok": true, "target": target, "activate": activate])
 
     default:
         emitError("Unknown app-op: \(op)", code: "ERR_INVALID_ARGS")

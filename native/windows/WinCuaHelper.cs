@@ -237,6 +237,7 @@ namespace WinCuaHelper
         public const uint PW_RENDERFULLCONTENT = 0x00000002;
         public const uint SMTO_ABORTIFHUNG = 0x0002;
 
+        public const uint WM_SETFOCUS = 0x0007;
         public const uint WM_CLOSE = 0x0010;
         public const uint WM_GETOBJECT = 0x003D;
         public const uint WM_KEYDOWN = 0x0100;
@@ -254,7 +255,10 @@ namespace WinCuaHelper
         public const uint WM_MBUTTONUP = 0x0208;
         public const uint WM_MOUSEWHEEL = 0x020A;
         public const uint WM_MOUSEHWHEEL = 0x020E;
+        public const uint WM_CUT = 0x0300;
+        public const uint WM_COPY = 0x0301;
         public const uint WM_PASTE = 0x0302;
+        public const uint WM_UNDO = 0x0304;
         public const uint EM_SETSEL = 0x00B1;
 
         public const uint MF_BYPOSITION = 0x00000400;
@@ -1770,8 +1774,40 @@ namespace WinCuaHelper
             }
             else if (action == "focus" || action == "Focus")
             {
+                bool preserveFg = GetBool(req, "preserveForeground", false);
                 try
                 {
+                    if (preserveFg)
+                    {
+                        int nativeHwnd = 0;
+                        try { nativeHwnd = el.Current.NativeWindowHandle; } catch { }
+                        if (nativeHwnd != 0)
+                        {
+                            IntPtr ctrlHwnd = new IntPtr(nativeHwnd);
+                            if (NativeMethods.IsWindow(ctrlHwnd))
+                            {
+                                NativeMethods.PostMessage(ctrlHwnd, NativeMethods.WM_SETFOCUS, IntPtr.Zero, IntPtr.Zero);
+                                EmitJson(new Dictionary<string, object>
+                                {
+                                    { "ok", true }, { "method", "win32-background" }, { "performed", "WM_SETFOCUS" }, { "frame", frame }
+                                });
+                                return;
+                            }
+                        }
+
+                        IntPtr prevFg = NativeMethods.GetForegroundWindow();
+                        el.SetFocus();
+                        if (prevFg != IntPtr.Zero && NativeMethods.IsWindow(prevFg) && NativeMethods.GetForegroundWindow() != prevFg)
+                        {
+                            ActivateWindowReliably(prevFg);
+                        }
+                        EmitJson(new Dictionary<string, object>
+                        {
+                            { "ok", true }, { "method", "uia-preserve-fg" }, { "performed", "Focus" }, { "frame", frame }
+                        });
+                        return;
+                    }
+
                     el.SetFocus();
                     EmitJson(new Dictionary<string, object>
                     {
@@ -2171,9 +2207,99 @@ namespace WinCuaHelper
 
         private static void CmdWindowOp(Dictionary<string, object> req)
         {
-            int? pidOpt = GetNullableInt(req, "pid");
             string op = GetString(req, "op");
-            if (!pidOpt.HasValue || string.IsNullOrEmpty(op))
+            if (string.IsNullOrEmpty(op))
+            {
+                EmitError("Missing op", "ERR_INVALID_ARGS");
+                return;
+            }
+
+            if (op == "captureContext")
+            {
+                IntPtr fgHwnd = NativeMethods.GetForegroundWindow();
+                uint fgPid = 0;
+                if (fgHwnd != IntPtr.Zero)
+                {
+                    NativeMethods.GetWindowThreadProcessId(fgHwnd, out fgPid);
+                }
+                NativeMethods.POINT curPt;
+                bool hasCursor = NativeMethods.GetCursorPos(out curPt);
+                EmitJson(new Dictionary<string, object>
+                {
+                    { "ok", true },
+                    { "op", op },
+                    { "frontmostHwnd", fgHwnd.ToInt64() },
+                    { "frontmostPid", (int)fgPid },
+                    { "mouse", hasCursor
+                        ? (object)new Dictionary<string, object> { { "x", curPt.X }, { "y", curPt.Y } }
+                        : null }
+                });
+                return;
+            }
+
+            if (op == "restoreContext")
+            {
+                bool restoreCursor = GetBool(req, "restoreCursor", false);
+                bool restoreFocus = GetBool(req, "restoreFocus", false);
+                bool cursorRestored = false;
+                bool focusRestored = false;
+
+                if (restoreCursor)
+                {
+                    double? cx = GetNullableDouble(req, "x");
+                    double? cy = GetNullableDouble(req, "y");
+                    if (cx.HasValue && cy.HasValue)
+                    {
+                        cursorRestored = NativeMethods.SetCursorPos((int)Math.Round(cx.Value), (int)Math.Round(cy.Value));
+                    }
+                }
+
+                if (restoreFocus)
+                {
+                    long? hwndVal = GetNullableLong(req, "hwnd");
+                    int? prevPid = GetNullableInt(req, "pid");
+                    IntPtr targetHwnd = IntPtr.Zero;
+                    if (hwndVal.HasValue && hwndVal.Value != 0)
+                    {
+                        IntPtr candidate = new IntPtr(hwndVal.Value);
+                        if (NativeMethods.IsWindow(candidate) && !NativeMethods.IsIconic(candidate))
+                        {
+                            targetHwnd = candidate;
+                        }
+                    }
+                    if (targetHwnd == IntPtr.Zero && prevPid.HasValue && prevPid.Value > 0)
+                    {
+                        var prevWin = SelectWindow(prevPid.Value, null, null, null);
+                        if (prevWin != null && NativeMethods.IsWindow(prevWin.Hwnd) && !NativeMethods.IsIconic(prevWin.Hwnd))
+                        {
+                            targetHwnd = prevWin.Hwnd;
+                        }
+                    }
+                    if (targetHwnd != IntPtr.Zero)
+                    {
+                        if (NativeMethods.GetForegroundWindow() == targetHwnd)
+                        {
+                            focusRestored = true;
+                        }
+                        else
+                        {
+                            focusRestored = ActivateWindowReliably(targetHwnd);
+                        }
+                    }
+                }
+
+                EmitJson(new Dictionary<string, object>
+                {
+                    { "ok", true },
+                    { "op", op },
+                    { "cursorRestored", cursorRestored },
+                    { "focusRestored", focusRestored }
+                });
+                return;
+            }
+
+            int? pidOpt = GetNullableInt(req, "pid");
+            if (!pidOpt.HasValue)
             {
                 EmitError("Missing pid or op", "ERR_INVALID_ARGS");
                 return;
@@ -2374,10 +2500,53 @@ namespace WinCuaHelper
             return best;
         }
 
-        private static IntPtr FindBackgroundInputTarget(int pid)
+        private static WindowRecord SelectWindowForInput(int pid, long? windowId, double? x, double? y)
         {
-            var win = SelectWindow(pid, null, null, null);
+            if (windowId.HasValue && windowId.Value != 0)
+            {
+                var explicitWin = SelectWindow(pid, null, null, windowId);
+                if (explicitWin != null) return explicitWin;
+            }
+            if (x.HasValue && y.HasValue)
+            {
+                int ix = (int)Math.Round(x.Value);
+                int iy = (int)Math.Round(y.Value);
+                var wins = GetAppWindows(pid);
+                foreach (var w in wins)
+                {
+                    if (w.OnScreen && ix >= w.Rect.Left && ix <= w.Rect.Right && iy >= w.Rect.Top && iy <= w.Rect.Bottom)
+                    {
+                        return w;
+                    }
+                }
+            }
+            return SelectWindow(pid, null, null, null);
+        }
+
+        private static bool IsStandardEditClass(IntPtr hwnd)
+        {
+            string cls = GetWindowClassName(hwnd);
+            if (string.IsNullOrEmpty(cls)) return false;
+            return cls.IndexOf("RichEdit", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                   string.Equals(cls, "Edit", StringComparison.OrdinalIgnoreCase) ||
+                   cls.IndexOf("Scintilla", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                   string.Equals(cls, "ComboBox", StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static IntPtr FindBackgroundInputTarget(int pid, long? windowId, double? x, double? y)
+        {
+            var win = SelectWindowForInput(pid, windowId, x, y);
             if (win == null) return IntPtr.Zero;
+
+            // 0. If explicit element coordinates were provided, target the deepest visible child control at that point
+            if (x.HasValue && y.HasValue)
+            {
+                IntPtr atPt = FindDeepestChildAtPoint(win.Hwnd, (int)Math.Round(x.Value), (int)Math.Round(y.Value));
+                if (atPt != IntPtr.Zero && atPt != win.Hwnd && NativeMethods.IsWindow(atPt))
+                {
+                    return atPt;
+                }
+            }
 
             // 1. Check thread's focused child window
             uint dummy;
@@ -2418,17 +2587,33 @@ namespace WinCuaHelper
             IntPtr lDown = new IntPtr((int)(1 | (scan << 16)));
             IntPtr lUp = new IntPtr(unchecked((int)(0xC0000001u | (scan << 16))));
 
-            // Special background helpers for Edit/RichEdit Ctrl+A and Ctrl+V
-            if (mods.Count == 1 && mods[0] == 0x11)
+            // Special background helpers for standard Edit/RichEdit/Scintilla Ctrl shortcuts (non-blocking timeout)
+            if (mods.Count == 1 && mods[0] == 0x11 && IsStandardEditClass(hwnd))
             {
+                IntPtr msgRes;
                 if (vk == 0x56) // Ctrl+V
                 {
-                    NativeMethods.SendMessage(hwnd, NativeMethods.WM_PASTE, IntPtr.Zero, IntPtr.Zero);
+                    NativeMethods.SendMessageTimeout(hwnd, NativeMethods.WM_PASTE, IntPtr.Zero, IntPtr.Zero, NativeMethods.SMTO_ABORTIFHUNG, 300, out msgRes);
                     return;
                 }
                 if (vk == 0x41) // Ctrl+A
                 {
-                    NativeMethods.SendMessage(hwnd, NativeMethods.EM_SETSEL, IntPtr.Zero, new IntPtr(-1));
+                    NativeMethods.SendMessageTimeout(hwnd, NativeMethods.EM_SETSEL, IntPtr.Zero, new IntPtr(-1), NativeMethods.SMTO_ABORTIFHUNG, 300, out msgRes);
+                    return;
+                }
+                if (vk == 0x43) // Ctrl+C
+                {
+                    NativeMethods.SendMessageTimeout(hwnd, NativeMethods.WM_COPY, IntPtr.Zero, IntPtr.Zero, NativeMethods.SMTO_ABORTIFHUNG, 300, out msgRes);
+                    return;
+                }
+                if (vk == 0x58) // Ctrl+X
+                {
+                    NativeMethods.SendMessageTimeout(hwnd, NativeMethods.WM_CUT, IntPtr.Zero, IntPtr.Zero, NativeMethods.SMTO_ABORTIFHUNG, 300, out msgRes);
+                    return;
+                }
+                if (vk == 0x5A) // Ctrl+Z
+                {
+                    NativeMethods.SendMessageTimeout(hwnd, NativeMethods.WM_UNDO, IntPtr.Zero, IntPtr.Zero, NativeMethods.SMTO_ABORTIFHUNG, 300, out msgRes);
                     return;
                 }
             }
@@ -2465,27 +2650,35 @@ namespace WinCuaHelper
             }
         }
 
-        private static void PostBackgroundClick(int pid, double x, double y, string button, int count)
+        private static void PostBackgroundClick(int pid, double x, double y, string button, int count, List<ushort> mods, long? windowId)
         {
-            var win = SelectWindow(pid, null, null, null);
+            var win = SelectWindowForInput(pid, windowId, x, y);
             if (win == null) EmitError("Target window not found for background click", "ERR_NOT_FOUND");
-            IntPtr target = FindDeepestChildAtPoint(win.Hwnd, (int)x, (int)y);
-            var pt = new NativeMethods.POINT { X = (int)x, Y = (int)y };
+            int ix = (int)Math.Round(x);
+            int iy = (int)Math.Round(y);
+            IntPtr target = FindDeepestChildAtPoint(win.Hwnd, ix, iy);
+            var pt = new NativeMethods.POINT { X = ix, Y = iy };
             NativeMethods.ScreenToClient(target, ref pt);
             IntPtr lp = MakeLParam(pt.X, pt.Y);
 
             uint downMsg = NativeMethods.WM_LBUTTONDOWN;
             uint upMsg = NativeMethods.WM_LBUTTONUP;
             uint dblMsg = NativeMethods.WM_LBUTTONDBLCLK;
-            int wParamDown = 0x0001; // MK_LBUTTON
-            if (button == "right") { downMsg = NativeMethods.WM_RBUTTONDOWN; upMsg = NativeMethods.WM_RBUTTONUP; dblMsg = NativeMethods.WM_RBUTTONDBLCLK; wParamDown = 0x0002; }
-            else if (button == "middle" || button == "center") { downMsg = NativeMethods.WM_MBUTTONDOWN; upMsg = NativeMethods.WM_MBUTTONUP; dblMsg = NativeMethods.WM_MBUTTONDOWN; wParamDown = 0x0010; }
+            int wParamMods = 0;
+            if (mods != null)
+            {
+                if (mods.Contains((ushort)0x11)) wParamMods |= 0x0008; // MK_CONTROL
+                if (mods.Contains((ushort)0x10)) wParamMods |= 0x0004; // MK_SHIFT
+            }
+            int wParamDown = 0x0001 | wParamMods; // MK_LBUTTON
+            if (button == "right") { downMsg = NativeMethods.WM_RBUTTONDOWN; upMsg = NativeMethods.WM_RBUTTONUP; dblMsg = NativeMethods.WM_RBUTTONDBLCLK; wParamDown = 0x0002 | wParamMods; }
+            else if (button == "middle" || button == "center") { downMsg = NativeMethods.WM_MBUTTONDOWN; upMsg = NativeMethods.WM_MBUTTONUP; dblMsg = NativeMethods.WM_MBUTTONDOWN; wParamDown = 0x0010 | wParamMods; }
 
             for (int c = 1; c <= count; c++)
             {
                 NativeMethods.PostMessage(target, c == 2 ? dblMsg : downMsg, new IntPtr(wParamDown), lp);
                 Thread.Sleep(22);
-                NativeMethods.PostMessage(target, upMsg, IntPtr.Zero, lp);
+                NativeMethods.PostMessage(target, upMsg, new IntPtr(wParamMods), lp);
                 if (c < count) Thread.Sleep(35);
             }
         }
@@ -2499,8 +2692,9 @@ namespace WinCuaHelper
                 return;
             }
 
-            string delivery = GetString(req, "delivery", "hid");
+            string delivery = GetString(req, "delivery", "pid");
             int? reqPid = GetNullableInt(req, "pid");
+            long? reqWindowId = GetNullableLong(req, "windowId");
             int? targetPid = (delivery == "pid") ? reqPid : null;
             bool isPidMode = targetPid.HasValue && targetPid.Value > 0;
 
@@ -2518,11 +2712,13 @@ namespace WinCuaHelper
                     }
                     if (isPidMode || usedFallback)
                     {
-                        var win = SelectWindow(reqPid.Value, null, null, null);
+                        var win = SelectWindowForInput(reqPid.Value, reqWindowId, x, y);
                         if (win != null)
                         {
-                            IntPtr target = FindDeepestChildAtPoint(win.Hwnd, (int)x.Value, (int)y.Value);
-                            var pt = new NativeMethods.POINT { X = (int)x.Value, Y = (int)y.Value };
+                            int ix = (int)Math.Round(x.Value);
+                            int iy = (int)Math.Round(y.Value);
+                            IntPtr target = FindDeepestChildAtPoint(win.Hwnd, ix, iy);
+                            var pt = new NativeMethods.POINT { X = ix, Y = iy };
                             NativeMethods.ScreenToClient(target, ref pt);
                             NativeMethods.PostMessage(target, NativeMethods.WM_MOUSEMOVE, IntPtr.Zero, MakeLParam(pt.X, pt.Y));
                         }
@@ -2547,7 +2743,7 @@ namespace WinCuaHelper
 
                     if (isPidMode)
                     {
-                        PostBackgroundClick(targetPid.Value, x.Value, y.Value, button, count);
+                        PostBackgroundClick(targetPid.Value, x.Value, y.Value, button, count, mods, reqWindowId);
                     }
                     else
                     {
@@ -2561,7 +2757,7 @@ namespace WinCuaHelper
                         if (!moved && reqPid.HasValue && reqPid.Value > 0)
                         {
                             usedFallback = true;
-                            PostBackgroundClick(reqPid.Value, x.Value, y.Value, button, count);
+                            PostBackgroundClick(reqPid.Value, x.Value, y.Value, button, count, mods, reqWindowId);
                         }
                         else
                         {
@@ -2578,7 +2774,7 @@ namespace WinCuaHelper
                             if (!sentOk && reqPid.HasValue && reqPid.Value > 0)
                             {
                                 usedFallback = true;
-                                PostBackgroundClick(reqPid.Value, x.Value, y.Value, button, count);
+                                PostBackgroundClick(reqPid.Value, x.Value, y.Value, button, count, mods, reqWindowId);
                             }
                         }
                     }
@@ -2636,9 +2832,9 @@ namespace WinCuaHelper
 
                     if (isPidMode || usedFallback)
                     {
-                        var win = SelectWindow(reqPid.Value, null, null, null);
+                        var win = SelectWindowForInput(reqPid.Value, reqWindowId, fx, fy);
                         if (win == null) EmitError("Target window not found for background drag", "ERR_NOT_FOUND");
-                        IntPtr target = FindDeepestChildAtPoint(win.Hwnd, (int)fx.Value, (int)fy.Value);
+                        IntPtr target = FindDeepestChildAtPoint(win.Hwnd, (int)Math.Round(fx.Value), (int)Math.Round(fy.Value));
                         var pStart = new NativeMethods.POINT { X = (int)fx.Value, Y = (int)fy.Value };
                         NativeMethods.ScreenToClient(target, ref pStart);
                         NativeMethods.PostMessage(target, NativeMethods.WM_LBUTTONDOWN, new IntPtr(1), MakeLParam(pStart.X, pStart.Y));
@@ -2686,11 +2882,11 @@ namespace WinCuaHelper
 
                     if (isPidMode || usedFallback)
                     {
-                        var win = SelectWindow(reqPid.Value, null, null, null);
+                        var win = SelectWindowForInput(reqPid.Value, reqWindowId, x, y);
                         if (win != null)
                         {
-                            int sx = x.HasValue ? (int)x.Value : (win.Rect.Left + win.Rect.Right) / 2;
-                            int sy = y.HasValue ? (int)y.Value : (win.Rect.Top + win.Rect.Bottom) / 2;
+                            int sx = x.HasValue ? (int)Math.Round(x.Value) : (win.Rect.Left + win.Rect.Right) / 2;
+                            int sy = y.HasValue ? (int)Math.Round(y.Value) : (win.Rect.Top + win.Rect.Bottom) / 2;
                             IntPtr target = FindDeepestChildAtPoint(win.Hwnd, sx, sy);
                             if (deltaY != 0)
                             {
@@ -2715,12 +2911,14 @@ namespace WinCuaHelper
                     string text = GetString(req, "text");
                     if (text == null) EmitError("Missing text", "ERR_INVALID_ARGS");
                     int delayMs = Math.Max(0, Math.Min(200, GetInt(req, "delayMs", 8)));
+                    double? tx = GetNullableDouble(req, "x");
+                    double? ty = GetNullableDouble(req, "y");
                     bool usePid = isPidMode;
                     IntPtr bgTarget = IntPtr.Zero;
 
                     if (usePid)
                     {
-                        bgTarget = FindBackgroundInputTarget(targetPid.Value);
+                        bgTarget = FindBackgroundInputTarget(targetPid.Value, reqWindowId, tx, ty);
                         if (bgTarget == IntPtr.Zero) EmitError("Target window not found for background typing", "ERR_NOT_FOUND");
                     }
 
@@ -2750,7 +2948,7 @@ namespace WinCuaHelper
                             // Automatic fallback to targeted PostMessage when SendInput is blocked (e.g. UIPI / non-interactive desktop)
                             if (!sent && reqPid.HasValue && reqPid.Value > 0)
                             {
-                                bgTarget = FindBackgroundInputTarget(reqPid.Value);
+                                bgTarget = FindBackgroundInputTarget(reqPid.Value, reqWindowId, tx, ty);
                                 if (bgTarget != IntPtr.Zero)
                                 {
                                     usePid = true;
@@ -2784,11 +2982,13 @@ namespace WinCuaHelper
                         EmitError("Unsupported key: " + keyName, "ERR_UNKNOWN_KEY");
                     }
 
+                    double? kx = GetNullableDouble(req, "x");
+                    double? ky = GetNullableDouble(req, "y");
                     bool usePid = isPidMode;
                     IntPtr bgTarget = IntPtr.Zero;
                     if (usePid)
                     {
-                        bgTarget = FindBackgroundInputTarget(targetPid.Value);
+                        bgTarget = FindBackgroundInputTarget(targetPid.Value, reqWindowId, kx, ky);
                         if (bgTarget == IntPtr.Zero) EmitError("Target window not found for background key", "ERR_NOT_FOUND");
                     }
 
@@ -2805,7 +3005,7 @@ namespace WinCuaHelper
 
                             if (!sent && reqPid.HasValue && reqPid.Value > 0)
                             {
-                                bgTarget = FindBackgroundInputTarget(reqPid.Value);
+                                bgTarget = FindBackgroundInputTarget(reqPid.Value, reqWindowId, kx, ky);
                                 if (bgTarget != IntPtr.Zero)
                                 {
                                     usePid = true;
@@ -3419,6 +3619,8 @@ namespace WinCuaHelper
 
                     string expectedBase = Path.GetFileNameWithoutExtension(resolved);
 
+                    IntPtr prevFg = !activate ? NativeMethods.GetForegroundWindow() : IntPtr.Zero;
+
                     // Snapshot existing window HWNDs & PIDs before launch (handles Win11 MSIX stub redirection like Notepad.exe)
                     var beforeWindows = new HashSet<long>();
                     foreach (var w in EnumerateTopLevelWindows(true)) beforeWindows.Add(w.WindowId);
@@ -3429,7 +3631,7 @@ namespace WinCuaHelper
                         var psi = new ProcessStartInfo(resolved)
                         {
                             UseShellExecute = true,
-                            WindowStyle = activate ? ProcessWindowStyle.Normal : ProcessWindowStyle.Normal
+                            WindowStyle = ProcessWindowStyle.Normal
                         };
                         proc = Process.Start(psi);
                     }
@@ -3484,6 +3686,27 @@ namespace WinCuaHelper
                                 newHwnd = w.WindowId;
                                 break;
                             }
+                        }
+                    }
+
+                    if (!activate && prevFg != IntPtr.Zero && NativeMethods.IsWindow(prevFg) && !NativeMethods.IsIconic(prevFg))
+                    {
+                        if (newHwnd != 0)
+                        {
+                            IntPtr launchedHwnd = new IntPtr(newHwnd);
+                            if (launchedHwnd != prevFg && NativeMethods.IsWindow(launchedHwnd))
+                            {
+                                NativeMethods.SetWindowPos(
+                                    launchedHwnd,
+                                    prevFg,
+                                    0, 0, 0, 0,
+                                    NativeMethods.SWP_NOMOVE | NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOACTIVATE
+                                );
+                            }
+                        }
+                        if (NativeMethods.GetForegroundWindow() != prevFg)
+                        {
+                            ActivateWindowReliably(prevFg);
                         }
                     }
 
@@ -3553,9 +3776,19 @@ namespace WinCuaHelper
                 case "open":
                 {
                     string target = GetString(req, "target");
+                    bool activate = GetBool(req, "activate", false);
                     if (string.IsNullOrEmpty(target)) EmitError("Missing target", "ERR_INVALID_ARGS");
+                    IntPtr prevFg = !activate ? NativeMethods.GetForegroundWindow() : IntPtr.Zero;
                     Process.Start(new ProcessStartInfo(target) { UseShellExecute = true });
-                    EmitJson(new Dictionary<string, object> { { "ok", true }, { "target", target } });
+                    if (!activate && prevFg != IntPtr.Zero && NativeMethods.IsWindow(prevFg) && !NativeMethods.IsIconic(prevFg))
+                    {
+                        Thread.Sleep(250);
+                        if (NativeMethods.GetForegroundWindow() != prevFg)
+                        {
+                            ActivateWindowReliably(prevFg);
+                        }
+                    }
+                    EmitJson(new Dictionary<string, object> { { "ok", true }, { "target", target }, { "activate", activate } });
                     break;
                 }
 
