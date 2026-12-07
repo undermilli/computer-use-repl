@@ -459,6 +459,9 @@ func cmdAxAction(_ req: [String: Any]) {
 
     let frame = axFrame(el)
     let actions = axActions(el)
+    let guardFg = (req["guardForeground"] as? Bool) ?? true
+    let isMutating = (action != "inspect")
+    let prevFrontPid: pid_t? = (isMutating && guardFg) ? NSWorkspace.shared.frontmostApplication?.processIdentifier : nil
 
     switch action {
     case "press":
@@ -466,7 +469,10 @@ func cmdAxAction(_ req: [String: Any]) {
         let chosen = preferred.first { actions.contains($0) } ?? "AXPress"
         let err = AXUIElementPerformAction(el, chosen as CFString)
         if err == .success {
-            emitJSON(["ok": true, "method": "ax", "performed": chosen, "frame": jsonOrNull(frame)])
+            emitGuardedResult(
+                ["ok": true, "method": "ax", "performed": chosen, "frame": jsonOrNull(frame)],
+                prevPid: prevFrontPid, targetPid: pid, settleUs: 25_000
+            )
         } else {
             emitJSON([
                 "ok": false,
@@ -481,7 +487,10 @@ func cmdAxAction(_ req: [String: Any]) {
         let strVal = (req["value"] as? String) ?? ""
         let err = AXUIElementSetAttributeValue(el, kAXValueAttribute as CFString, strVal as CFTypeRef)
         if err == .success {
-            emitJSON(["ok": true, "method": "ax", "performed": "setValue", "frame": jsonOrNull(frame)])
+            emitGuardedResult(
+                ["ok": true, "method": "ax", "performed": "setValue", "frame": jsonOrNull(frame)],
+                prevPid: prevFrontPid, targetPid: pid, settleUs: 15_000
+            )
         } else {
             emitJSON([
                 "ok": false,
@@ -495,10 +504,12 @@ func cmdAxAction(_ req: [String: Any]) {
         let preserveFg = (req["preserveForeground"] as? Bool) ?? false
         let prevPid = preserveFg ? NSWorkspace.shared.frontmostApplication?.processIdentifier : nil
         let err = AXUIElementSetAttributeValue(el, kAXFocusedAttribute as CFString, kCFBooleanTrue)
-        if preserveFg, let p = prevPid, p > 0,
-           NSWorkspace.shared.frontmostApplication?.processIdentifier != p,
-           let prevApp = NSRunningApplication(processIdentifier: p) {
-            _ = prevApp.activate(options: [])
+        if preserveFg {
+            emitGuardedResult([
+                "ok": err == .success,
+                "axError": Int(err.rawValue),
+                "frame": jsonOrNull(frame)
+            ], prevPid: prevPid, targetPid: pid, settleUs: 15_000)
         }
         emitJSON([
             "ok": err == .success,
@@ -507,10 +518,22 @@ func cmdAxAction(_ req: [String: Any]) {
         ])
     case "showMenu":
         let err = AXUIElementPerformAction(el, kAXShowMenuAction as CFString)
-        emitJSON(["ok": err == .success, "axError": Int(err.rawValue), "frame": jsonOrNull(frame)])
+        if err == .success {
+            emitGuardedResult(
+                ["ok": true, "axError": Int(err.rawValue), "frame": jsonOrNull(frame)],
+                prevPid: prevFrontPid, targetPid: pid, settleUs: 25_000
+            )
+        }
+        emitJSON(["ok": false, "axError": Int(err.rawValue), "frame": jsonOrNull(frame)])
     case "scrollToVisible":
         let err = AXUIElementPerformAction(el, "AXScrollToVisible" as CFString)
-        emitJSON(["ok": err == .success, "axError": Int(err.rawValue), "frame": jsonOrNull(frame)])
+        if err == .success {
+            emitGuardedResult(
+                ["ok": true, "axError": Int(err.rawValue), "frame": jsonOrNull(frame)],
+                prevPid: prevFrontPid, targetPid: pid, settleUs: 15_000
+            )
+        }
+        emitJSON(["ok": false, "axError": Int(err.rawValue), "frame": jsonOrNull(frame)])
     case "inspect":
         emitJSON([
             "ok": true,
@@ -525,7 +548,13 @@ func cmdAxAction(_ req: [String: Any]) {
         ])
     default:
         let err = AXUIElementPerformAction(el, action as CFString)
-        emitJSON(["ok": err == .success, "axError": Int(err.rawValue), "frame": jsonOrNull(frame)])
+        if err == .success {
+            emitGuardedResult(
+                ["ok": true, "axError": Int(err.rawValue), "frame": jsonOrNull(frame)],
+                prevPid: prevFrontPid, targetPid: pid, settleUs: 20_000
+            )
+        }
+        emitJSON(["ok": false, "axError": Int(err.rawValue), "frame": jsonOrNull(frame)])
     }
 }
 
@@ -592,9 +621,18 @@ func cmdMenu(_ req: [String: Any]) {
     guard let finalItem = targetItem else {
         emitError("Failed to resolve menu target.", code: "ERR_MENU_NOT_FOUND")
     }
+    let guardFg = (req["guardForeground"] as? Bool) ?? true
+    let prevFrontPid: pid_t? = guardFg ? NSWorkspace.shared.frontmostApplication?.processIdentifier : nil
     let err = AXUIElementPerformAction(finalItem, kAXPressAction as CFString)
+    if err == .success {
+        emitGuardedResult([
+            "ok": true,
+            "path": path,
+            "axError": Int(err.rawValue)
+        ], prevPid: prevFrontPid, targetPid: pid_t(pidInt), settleUs: 30_000, extraSettleUs: 70_000)
+    }
     emitJSON([
-        "ok": err == .success,
+        "ok": false,
         "path": path,
         "axError": Int(err.rawValue)
     ])
@@ -648,14 +686,43 @@ func cmdWindowOp(_ req: [String: Any]) {
     }
     let pid = pid_t(pidInt)
     let appEl = AXUIElementCreateApplication(pid)
+    enableElectronAccessibility(appEl)
     let windows = (axCopyAttr(appEl, kAXWindowsAttribute) as? [AXUIElement]) ?? []
     let winIdx = (req["windowIndex"] as? Int) ?? 0
+    let hasExplicitIdx = req["windowIndex"] is Int
     let targetTitle = req["windowTitle"] as? String
+    let targetWindowId = req["windowId"] as? Int
 
     let win: AXUIElement? = {
         if let t = targetTitle, !t.isEmpty {
             return windows.first { (axStringAttr($0, kAXTitleAttribute) ?? "").localizedCaseInsensitiveContains(t) }
         }
+        if let wid = targetWindowId {
+            let rawWindows = (CGWindowListCopyWindowInfo([.optionIncludingWindow], CGWindowID(wid)) as? [[String: Any]]) ?? []
+            if let raw = rawWindows.first {
+                if let bd = raw[kCGWindowBounds as String] as? [String: Any] {
+                    let tx = (bd["X"] as? Double) ?? 0
+                    let ty = (bd["Y"] as? Double) ?? 0
+                    let tw = (bd["Width"] as? Double) ?? 0
+                    let th = (bd["Height"] as? Double) ?? 0
+                    if let matched = windows.first(where: {
+                        guard let f = axFrame($0) else { return false }
+                        return abs((f["x"] ?? 0) - tx) < 25 &&
+                               abs((f["y"] ?? 0) - ty) < 25 &&
+                               abs((f["width"] ?? 0) - tw) < 35 &&
+                               abs((f["height"] ?? 0) - th) < 35
+                    }) {
+                        return matched
+                    }
+                }
+                if let name = raw[kCGWindowName as String] as? String, !name.isEmpty {
+                    if let matched = windows.first(where: { (axStringAttr($0, kAXTitleAttribute) ?? "").localizedCaseInsensitiveCompare(name) == .orderedSame }) {
+                        return matched
+                    }
+                }
+            }
+        }
+        if hasExplicitIdx && winIdx >= 0 && winIdx < windows.count { return windows[winIdx] }
         if winIdx >= 0 && winIdx < windows.count { return windows[winIdx] }
         return windows.first
     }()
@@ -671,7 +738,33 @@ func cmdWindowOp(_ req: [String: Any]) {
             _ = AXUIElementPerformAction(w, kAXRaiseAction as CFString)
             _ = AXUIElementSetAttributeValue(w, kAXMainAttribute as CFString, kCFBooleanTrue)
         }
-        emitJSON(["ok": true, "op": op, "frame": jsonOrNull(win.flatMap { axFrame($0) })])
+        emitJSON([
+            "ok": true,
+            "op": op,
+            "title": win.flatMap { axStringAttr($0, kAXTitleAttribute) } ?? "",
+            "frame": jsonOrNull(win.flatMap { axFrame($0) })
+        ])
+    case "select":
+        guard let w = win else { emitError("Window not found", code: "ERR_NOT_FOUND") }
+        let guardFg = (req["guardForeground"] as? Bool) ?? true
+        let prevFrontPid: pid_t? = guardFg ? NSWorkspace.shared.frontmostApplication?.processIdentifier : nil
+        if axBoolAttr(w, kAXMinimizedAttribute) == true {
+            _ = AXUIElementSetAttributeValue(w, kAXMinimizedAttribute as CFString, kCFBooleanFalse)
+        }
+        let alreadyMain = (axBoolAttr(w, kAXMainAttribute) == true)
+        let mainErr = AXUIElementSetAttributeValue(w, kAXMainAttribute as CFString, kCFBooleanTrue)
+        let focusedErr = AXUIElementSetAttributeValue(appEl, kAXFocusedWindowAttribute as CFString, w)
+        let nowMain = (axBoolAttr(w, kAXMainAttribute) == true)
+        let ok = (mainErr == .success || focusedErr == .success || alreadyMain || nowMain || windows.count == 1)
+        let title = axStringAttr(w, kAXTitleAttribute) ?? ""
+        emitGuardedResult([
+            "ok": ok,
+            "op": op,
+            "title": title,
+            "mainError": Int(mainErr.rawValue),
+            "focusedError": Int(focusedErr.rawValue),
+            "frame": jsonOrNull(axFrame(w))
+        ], prevPid: prevFrontPid, targetPid: pid, settleUs: 25_000)
     case "move":
         guard let w = win, let x = req["x"] as? Double, let y = req["y"] as? Double else {
             emitError("Missing window or x/y", code: "ERR_INVALID_ARGS")
@@ -775,27 +868,74 @@ func postKey(_ keyCode: CGKeyCode, flags: CGEventFlags = [], targetPid: pid_t? =
     }
 }
 
-func restoreIfSelfActivated(prevPid: pid_t?, targetPid: pid_t?) -> (Bool, Bool) {
-    guard let prev = prevPid, prev > 0, let target = targetPid, target > 0, prev != target else {
+func isSelfActivatedApp(front: NSRunningApplication?, targetPid: pid_t?) -> Bool {
+    guard let front = front else { return false }
+    let nowPid = front.processIdentifier
+    if let target = targetPid, target > 0, nowPid == target {
+        return true
+    }
+    let bid = front.bundleIdentifier ?? ""
+    if bid == "com.apple.appkit.xpc.openAndSavePanelService" ||
+       bid == "com.apple.appkit.xpc.openAndSavePanelService.x86_64" {
+        return true
+    }
+    return false
+}
+
+func restoreIfSelfActivated(
+    prevPid: pid_t?,
+    targetPid: pid_t?,
+    settleUs: useconds_t = 25_000,
+    extraSettleUs: useconds_t = 0
+) -> (Bool, Bool) {
+    guard let prev = prevPid, prev > 0 else {
         return (false, false)
     }
-    usleep(20_000)
-    let nowPid = NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0
-    if nowPid == target {
-        let restored = NSRunningApplication(processIdentifier: prev)?.activate(options: []) ?? false
-        return (true, restored)
+    if let target = targetPid, target > 0, prev == target {
+        return (false, false)
+    }
+    func checkOnce() -> (Bool, Bool)? {
+        let front = NSWorkspace.shared.frontmostApplication
+        let nowPid = front?.processIdentifier ?? 0
+        guard nowPid != 0, nowPid != prev else { return nil }
+        if isSelfActivatedApp(front: front, targetPid: targetPid) {
+            let restored = NSRunningApplication(processIdentifier: prev)?.activate(options: []) ?? false
+            return (true, restored)
+        }
+        return nil
+    }
+    if settleUs > 0 { usleep(settleUs) }
+    if let hit = checkOnce() { return hit }
+    if extraSettleUs > 0 {
+        usleep(extraSettleUs)
+        if let hit = checkOnce() { return hit }
     }
     return (false, false)
 }
 
-func emitInputResult(_ base: [String: Any], prevPid: pid_t?, targetPid: pid_t?) -> Never {
+func emitGuardedResult(
+    _ base: [String: Any],
+    prevPid: pid_t?,
+    targetPid: pid_t?,
+    settleUs: useconds_t = 25_000,
+    extraSettleUs: useconds_t = 0
+) -> Never {
     var payload = base
-    let (selfActivated, restored) = restoreIfSelfActivated(prevPid: prevPid, targetPid: targetPid)
+    let (selfActivated, restored) = restoreIfSelfActivated(
+        prevPid: prevPid,
+        targetPid: targetPid,
+        settleUs: settleUs,
+        extraSettleUs: extraSettleUs
+    )
     if selfActivated {
         payload["appSelfActivated"] = true
         payload["focusRestored"] = restored
     }
     emitJSON(payload)
+}
+
+func emitInputResult(_ base: [String: Any], prevPid: pid_t?, targetPid: pid_t?) -> Never {
+    emitGuardedResult(base, prevPid: prevPid, targetPid: targetPid, settleUs: 20_000)
 }
 
 func cmdInput(_ req: [String: Any]) {
@@ -1349,6 +1489,8 @@ func cmdAppOp(_ req: [String: Any]) {
             emitError("Application not found: \(target)", code: "ERR_APP_NOT_FOUND")
         }
 
+        let guardFg = !activate && ((req["guardForeground"] as? Bool) ?? true)
+        let prevFrontPid: pid_t? = guardFg ? ws.frontmostApplication?.processIdentifier : nil
         let config = NSWorkspace.OpenConfiguration()
         config.activates = activate
         let sem = DispatchSemaphore(value: 0)
@@ -1364,13 +1506,13 @@ func cmdAppOp(_ req: [String: Any]) {
         if let err = launchErr {
             emitError("Failed to launch \(url.path): \(err.localizedDescription)", code: "ERR_LAUNCH")
         }
-        emitJSON([
+        emitGuardedResult([
             "ok": true,
             "pid": Int(launched?.processIdentifier ?? 0),
             "name": launched?.localizedName ?? url.deletingPathExtension().lastPathComponent,
             "bundleId": launched?.bundleIdentifier ?? "",
             "path": url.path
-        ])
+        ], prevPid: prevFrontPid, targetPid: launched?.processIdentifier, settleUs: 40_000, extraSettleUs: 100_000)
 
     case "activate":
         guard let pidInt = req["pid"] as? Int,
@@ -1402,13 +1544,17 @@ func cmdAppOp(_ req: [String: Any]) {
             emitError("Missing target", code: "ERR_INVALID_ARGS")
         }
         let activate = (req["activate"] as? Bool) ?? false
+        let guardFg = !activate && ((req["guardForeground"] as? Bool) ?? true)
+        let prevFrontPid: pid_t? = guardFg ? ws.frontmostApplication?.processIdentifier : nil
         let url = target.contains("://") ? URL(string: target) : URL(fileURLWithPath: target)
         guard let u = url else { emitError("Invalid URL/path", code: "ERR_INVALID_ARGS") }
         let config = NSWorkspace.OpenConfiguration()
         config.activates = activate
         let sem = DispatchSemaphore(value: 0)
+        var openedApp: NSRunningApplication? = nil
         var openErr: Error? = nil
-        ws.open(u, configuration: config) { _, err in
+        ws.open(u, configuration: config) { app, err in
+            openedApp = app
             openErr = err
             sem.signal()
         }
@@ -1416,7 +1562,10 @@ func cmdAppOp(_ req: [String: Any]) {
         if let err = openErr {
             emitError("Failed to open \(target): \(err.localizedDescription)", code: "ERR_OPEN")
         }
-        emitJSON(["ok": true, "target": target, "activate": activate])
+        emitGuardedResult(
+            ["ok": true, "target": target, "activate": activate],
+            prevPid: prevFrontPid, targetPid: openedApp?.processIdentifier, settleUs: 40_000, extraSettleUs: 100_000
+        )
 
     default:
         emitError("Unknown app-op: \(op)", code: "ERR_INVALID_ARGS")

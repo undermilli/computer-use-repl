@@ -1617,6 +1617,9 @@ namespace WinCuaHelper
 
             var frame = GetElementFrame(el);
             var actions = GetElementActions(el);
+            bool guardFg = GetBool(req, "guardForeground", true);
+            bool isMutating = (action != "inspect");
+            IntPtr prevFg = (isMutating && guardFg) ? NativeMethods.GetForegroundWindow() : IntPtr.Zero;
 
             if (action == "press" || action == "Invoke")
             {
@@ -1626,10 +1629,10 @@ namespace WinCuaHelper
                     try
                     {
                         ((InvokePattern)pat).Invoke();
-                        EmitJson(new Dictionary<string, object>
+                        EmitGuardedResult(new Dictionary<string, object>
                         {
                             { "ok", true }, { "method", "uia" }, { "performed", "Invoke" }, { "frame", frame }
-                        });
+                        }, prevFg, pidOpt, guardFg, 20, 0);
                     }
                     catch { }
                 }
@@ -1638,10 +1641,10 @@ namespace WinCuaHelper
                     try
                     {
                         ((TogglePattern)pat).Toggle();
-                        EmitJson(new Dictionary<string, object>
+                        EmitGuardedResult(new Dictionary<string, object>
                         {
                             { "ok", true }, { "method", "uia" }, { "performed", "Toggle" }, { "frame", frame }
-                        });
+                        }, prevFg, pidOpt, guardFg, 20, 0);
                     }
                     catch { }
                 }
@@ -1650,10 +1653,10 @@ namespace WinCuaHelper
                     try
                     {
                         ((SelectionItemPattern)pat).Select();
-                        EmitJson(new Dictionary<string, object>
+                        EmitGuardedResult(new Dictionary<string, object>
                         {
                             { "ok", true }, { "method", "uia" }, { "performed", "Select" }, { "frame", frame }
-                        });
+                        }, prevFg, pidOpt, guardFg, 20, 0);
                     }
                     catch { }
                 }
@@ -1664,10 +1667,10 @@ namespace WinCuaHelper
                         var ec = (ExpandCollapsePattern)pat;
                         if (ec.Current.ExpandCollapseState == ExpandCollapseState.Collapsed) ec.Expand();
                         else ec.Collapse();
-                        EmitJson(new Dictionary<string, object>
+                        EmitGuardedResult(new Dictionary<string, object>
                         {
                             { "ok", true }, { "method", "uia" }, { "performed", "ExpandCollapse" }, { "frame", frame }
-                        });
+                        }, prevFg, pidOpt, guardFg, 20, 0);
                     }
                     catch { }
                 }
@@ -1693,10 +1696,10 @@ namespace WinCuaHelper
                         if (!vp.Current.IsReadOnly)
                         {
                             vp.SetValue(strVal);
-                            EmitJson(new Dictionary<string, object>
+                            EmitGuardedResult(new Dictionary<string, object>
                             {
                                 { "ok", true }, { "method", "uia" }, { "performed", "SetValue" }, { "frame", frame }
-                            });
+                            }, prevFg, pidOpt, guardFg, 15, 0);
                         }
                     }
                     catch { }
@@ -1711,10 +1714,10 @@ namespace WinCuaHelper
                         if (!rvp.Current.IsReadOnly)
                         {
                             rvp.SetValue(numVal);
-                            EmitJson(new Dictionary<string, object>
+                            EmitGuardedResult(new Dictionary<string, object>
                             {
                                 { "ok", true }, { "method", "uia" }, { "performed", "RangeSetValue" }, { "frame", frame }
-                            });
+                            }, prevFg, pidOpt, guardFg, 15, 0);
                         }
                     }
                     catch { }
@@ -1737,11 +1740,11 @@ namespace WinCuaHelper
                     {
                         var tp = (TogglePattern)pat;
                         tp.Toggle();
-                        EmitJson(new Dictionary<string, object>
+                        EmitGuardedResult(new Dictionary<string, object>
                         {
                             { "ok", true }, { "method", "uia" }, { "performed", "Toggle" },
                             { "toggleState", tp.Current.ToggleState.ToString() }, { "frame", frame }
-                        });
+                        }, prevFg, pidOpt, guardFg, 20, 0);
                     }
                     catch { }
                 }
@@ -1759,10 +1762,10 @@ namespace WinCuaHelper
                     try
                     {
                         ((SelectionItemPattern)pat).Select();
-                        EmitJson(new Dictionary<string, object>
+                        EmitGuardedResult(new Dictionary<string, object>
                         {
                             { "ok", true }, { "method", "uia" }, { "performed", "Select" }, { "frame", frame }
-                        });
+                        }, prevFg, pidOpt, guardFg, 20, 0);
                     }
                     catch { }
                 }
@@ -1795,16 +1798,12 @@ namespace WinCuaHelper
                             }
                         }
 
-                        IntPtr prevFg = NativeMethods.GetForegroundWindow();
+                        IntPtr prevFocusFg = NativeMethods.GetForegroundWindow();
                         el.SetFocus();
-                        if (prevFg != IntPtr.Zero && NativeMethods.IsWindow(prevFg) && NativeMethods.GetForegroundWindow() != prevFg)
-                        {
-                            ActivateWindowReliably(prevFg);
-                        }
-                        EmitJson(new Dictionary<string, object>
+                        EmitGuardedResult(new Dictionary<string, object>
                         {
                             { "ok", true }, { "method", "uia-preserve-fg" }, { "performed", "Focus" }, { "frame", frame }
-                        });
+                        }, prevFocusFg, pidOpt, true, 15, 0);
                         return;
                     }
 
@@ -1830,7 +1829,7 @@ namespace WinCuaHelper
                     try
                     {
                         ((ScrollItemPattern)pat).ScrollIntoView();
-                        EmitJson(new Dictionary<string, object> { { "ok", true }, { "frame", frame } });
+                        EmitGuardedResult(new Dictionary<string, object> { { "ok", true }, { "frame", frame } }, prevFg, pidOpt, guardFg, 15, 0);
                     }
                     catch (Exception ex)
                     {
@@ -1847,7 +1846,7 @@ namespace WinCuaHelper
                     try
                     {
                         ((ExpandCollapsePattern)pat).Expand();
-                        EmitJson(new Dictionary<string, object> { { "ok", true }, { "frame", frame } });
+                        EmitGuardedResult(new Dictionary<string, object> { { "ok", true }, { "frame", frame } }, prevFg, pidOpt, guardFg, 25, 0);
                     }
                     catch (Exception ex)
                     {
@@ -2072,9 +2071,15 @@ namespace WinCuaHelper
                 return;
             }
 
+            bool guardFg = GetBool(req, "guardForeground", true);
+            IntPtr prevFg = guardFg ? NativeMethods.GetForegroundWindow() : IntPtr.Zero;
+
             if (hMenu != IntPtr.Zero && TryInvokeWin32Menu(win.Hwnd, hMenu, path))
             {
-                EmitJson(new Dictionary<string, object> { { "ok", true }, { "path", path }, { "method", "win32-wm_command" } });
+                EmitGuardedResult(
+                    new Dictionary<string, object> { { "ok", true }, { "path", path }, { "method", "win32-wm_command" } },
+                    prevFg, pidOpt, guardFg, 30, 70
+                );
             }
 
             // UIA MenuBar traversal (supports WinUI 3 / modern Notepad / WPF / Electron)
@@ -2108,12 +2113,18 @@ namespace WinCuaHelper
                         if (found.TryGetCurrentPattern(InvokePattern.Pattern, out pat))
                         {
                             ((InvokePattern)pat).Invoke();
-                            EmitJson(new Dictionary<string, object> { { "ok", true }, { "path", path }, { "method", "uia-invoke" } });
+                            EmitGuardedResult(
+                                new Dictionary<string, object> { { "ok", true }, { "path", path }, { "method", "uia-invoke" } },
+                                prevFg, pidOpt, guardFg, 30, 70
+                            );
                         }
                         if (found.TryGetCurrentPattern(TogglePattern.Pattern, out pat))
                         {
                             ((TogglePattern)pat).Toggle();
-                            EmitJson(new Dictionary<string, object> { { "ok", true }, { "path", path }, { "method", "uia-toggle" } });
+                            EmitGuardedResult(
+                                new Dictionary<string, object> { { "ok", true }, { "path", path }, { "method", "uia-toggle" } },
+                                prevFg, pidOpt, guardFg, 30, 70
+                            );
                         }
                         EmitError("Final menu item does not support Invoke.", "ERR_MENU_INVOKE");
                     }
@@ -2318,8 +2329,41 @@ namespace WinCuaHelper
                 case "focus":
                     ActivateWindowReliably(win.Hwnd);
                     NativeMethods.GetWindowRect(win.Hwnd, out r);
-                    EmitJson(new Dictionary<string, object> { { "ok", true }, { "op", op }, { "frame", RectToDict(r) } });
+                    EmitJson(new Dictionary<string, object> { { "ok", true }, { "op", op }, { "windowId", win.WindowId }, { "title", win.Title ?? "" }, { "frame", RectToDict(r) } });
                     break;
+
+                case "select":
+                {
+                    bool guardFg = GetBool(req, "guardForeground", true);
+                    IntPtr prevFg = guardFg ? NativeMethods.GetForegroundWindow() : IntPtr.Zero;
+                    if (NativeMethods.IsIconic(win.Hwnd))
+                    {
+                        NativeMethods.ShowWindow(win.Hwnd, NativeMethods.SW_SHOWNOACTIVATE);
+                    }
+                    IntPtr fgNow = NativeMethods.GetForegroundWindow();
+                    if (fgNow != IntPtr.Zero && fgNow != win.Hwnd)
+                    {
+                        NativeMethods.SetWindowPos(
+                            win.Hwnd,
+                            fgNow,
+                            0, 0, 0, 0,
+                            NativeMethods.SWP_NOMOVE | NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOACTIVATE
+                        );
+                    }
+                    NativeMethods.GetWindowRect(win.Hwnd, out r);
+                    EmitGuardedResult(
+                        new Dictionary<string, object>
+                        {
+                            { "ok", true },
+                            { "op", op },
+                            { "windowId", win.WindowId },
+                            { "title", win.Title ?? "" },
+                            { "frame", RectToDict(r) }
+                        },
+                        prevFg, pidOpt, guardFg, 20, 0
+                    );
+                    break;
+                }
 
                 case "move":
                 {
@@ -2683,31 +2727,51 @@ namespace WinCuaHelper
             }
         }
 
-        private static void EmitInputResult(Dictionary<string, object> payload, IntPtr prevFg, int? targetPid, bool isPidDelivery)
+        private static bool TryRestoreIfTargetForeground(IntPtr prevFg, int targetPid, out bool restored)
         {
-            if (isPidDelivery && prevFg != IntPtr.Zero && targetPid.HasValue && targetPid.Value > 0 &&
+            restored = false;
+            IntPtr nowFg = NativeMethods.GetForegroundWindow();
+            if (nowFg == IntPtr.Zero || nowFg == prevFg) return false;
+            uint nowPid;
+            NativeMethods.GetWindowThreadProcessId(nowFg, out nowPid);
+            if ((int)nowPid == targetPid)
+            {
+                restored = ActivateWindowReliably(prevFg);
+                return true;
+            }
+            return false;
+        }
+
+        private static void EmitGuardedResult(Dictionary<string, object> payload, IntPtr prevFg, int? targetPid, bool guardEnabled, int settleMs, int extraSettleMs)
+        {
+            if (guardEnabled && prevFg != IntPtr.Zero && targetPid.HasValue && targetPid.Value > 0 &&
                 NativeMethods.IsWindow(prevFg) && !NativeMethods.IsIconic(prevFg))
             {
                 uint prevPid;
                 NativeMethods.GetWindowThreadProcessId(prevFg, out prevPid);
                 if ((int)prevPid != targetPid.Value)
                 {
-                    Thread.Sleep(20);
-                    IntPtr nowFg = NativeMethods.GetForegroundWindow();
-                    if (nowFg != IntPtr.Zero && nowFg != prevFg)
+                    if (settleMs > 0) Thread.Sleep(settleMs);
+                    bool restored;
+                    bool selfActivated = TryRestoreIfTargetForeground(prevFg, targetPid.Value, out restored);
+                    if (!selfActivated && extraSettleMs > 0)
                     {
-                        uint nowPid;
-                        NativeMethods.GetWindowThreadProcessId(nowFg, out nowPid);
-                        if ((int)nowPid == targetPid.Value)
-                        {
-                            bool restored = ActivateWindowReliably(prevFg);
-                            payload["appSelfActivated"] = true;
-                            payload["focusRestored"] = restored;
-                        }
+                        Thread.Sleep(extraSettleMs);
+                        selfActivated = TryRestoreIfTargetForeground(prevFg, targetPid.Value, out restored);
+                    }
+                    if (selfActivated)
+                    {
+                        payload["appSelfActivated"] = true;
+                        payload["focusRestored"] = restored;
                     }
                 }
             }
             EmitJson(payload);
+        }
+
+        private static void EmitInputResult(Dictionary<string, object> payload, IntPtr prevFg, int? targetPid, bool isPidDelivery)
+        {
+            EmitGuardedResult(payload, prevFg, targetPid, isPidDelivery, 20, 0);
         }
 
         private static void CmdInput(Dictionary<string, object> req)
@@ -3643,12 +3707,13 @@ namespace WinCuaHelper
                 {
                     string target = GetString(req, "target", "");
                     bool activate = GetBool(req, "activate", false);
+                    bool guardFg = !activate && GetBool(req, "guardForeground", true);
                     string resolved = ResolveWindowsExecutable(target);
                     if (string.IsNullOrEmpty(resolved)) EmitError("Application not found: " + target, "ERR_APP_NOT_FOUND");
 
                     string expectedBase = Path.GetFileNameWithoutExtension(resolved);
 
-                    IntPtr prevFg = !activate ? NativeMethods.GetForegroundWindow() : IntPtr.Zero;
+                    IntPtr prevFg = guardFg ? NativeMethods.GetForegroundWindow() : IntPtr.Zero;
 
                     // Snapshot existing window HWNDs & PIDs before launch (handles Win11 MSIX stub redirection like Notepad.exe)
                     var beforeWindows = new HashSet<long>();
@@ -3718,7 +3783,9 @@ namespace WinCuaHelper
                         }
                     }
 
-                    if (!activate && prevFg != IntPtr.Zero && NativeMethods.IsWindow(prevFg) && !NativeMethods.IsIconic(prevFg))
+                    bool launchSelfActivated = false;
+                    bool launchFocusRestored = false;
+                    if (guardFg && prevFg != IntPtr.Zero && NativeMethods.IsWindow(prevFg) && !NativeMethods.IsIconic(prevFg))
                     {
                         if (newHwnd != 0)
                         {
@@ -3733,9 +3800,16 @@ namespace WinCuaHelper
                                 );
                             }
                         }
-                        if (NativeMethods.GetForegroundWindow() != prevFg)
+                        IntPtr nowFg = NativeMethods.GetForegroundWindow();
+                        if (nowFg != IntPtr.Zero && nowFg != prevFg)
                         {
-                            ActivateWindowReliably(prevFg);
+                            uint nowPid;
+                            NativeMethods.GetWindowThreadProcessId(nowFg, out nowPid);
+                            if (finalPid <= 0 || (int)nowPid == finalPid)
+                            {
+                                launchSelfActivated = true;
+                                launchFocusRestored = ActivateWindowReliably(prevFg);
+                            }
                         }
                     }
 
@@ -3743,14 +3817,20 @@ namespace WinCuaHelper
                     string finalName = finalPid > 0 ? GetProcessNameSafe(finalPid, finalPath) : expectedBase;
                     string bundleId = !string.IsNullOrEmpty(finalPath) ? Path.GetFileName(finalPath) : (finalName + ".exe");
 
-                    EmitJson(new Dictionary<string, object>
+                    var launchPayload = new Dictionary<string, object>
                     {
                         { "ok", true },
                         { "pid", finalPid },
                         { "name", finalName },
                         { "bundleId", bundleId },
                         { "path", finalPath }
-                    });
+                    };
+                    if (launchSelfActivated)
+                    {
+                        launchPayload["appSelfActivated"] = true;
+                        launchPayload["focusRestored"] = launchFocusRestored;
+                    }
+                    EmitJson(launchPayload);
                     break;
                 }
 
@@ -3806,18 +3886,40 @@ namespace WinCuaHelper
                 {
                     string target = GetString(req, "target");
                     bool activate = GetBool(req, "activate", false);
+                    bool guardFg = !activate && GetBool(req, "guardForeground", true);
                     if (string.IsNullOrEmpty(target)) EmitError("Missing target", "ERR_INVALID_ARGS");
-                    IntPtr prevFg = !activate ? NativeMethods.GetForegroundWindow() : IntPtr.Zero;
-                    Process.Start(new ProcessStartInfo(target) { UseShellExecute = true });
-                    if (!activate && prevFg != IntPtr.Zero && NativeMethods.IsWindow(prevFg) && !NativeMethods.IsIconic(prevFg))
+                    IntPtr prevFg = guardFg ? NativeMethods.GetForegroundWindow() : IntPtr.Zero;
+                    Process opened = Process.Start(new ProcessStartInfo(target) { UseShellExecute = true });
+                    var openPayload = new Dictionary<string, object> { { "ok", true }, { "target", target }, { "activate", activate } };
+                    if (guardFg && prevFg != IntPtr.Zero && NativeMethods.IsWindow(prevFg) && !NativeMethods.IsIconic(prevFg))
                     {
                         Thread.Sleep(250);
-                        if (NativeMethods.GetForegroundWindow() != prevFg)
+                        IntPtr nowFg = NativeMethods.GetForegroundWindow();
+                        if (nowFg != IntPtr.Zero && nowFg != prevFg)
                         {
-                            ActivateWindowReliably(prevFg);
+                            bool shouldRestore = true;
+                            if (opened != null)
+                            {
+                                try
+                                {
+                                    uint nowPid;
+                                    NativeMethods.GetWindowThreadProcessId(nowFg, out nowPid);
+                                    if (!opened.HasExited && (int)nowPid != opened.Id)
+                                    {
+                                        // Only avoid restoring if opened is alive with its own window elsewhere; single-instance reuse still switches foreground
+                                        shouldRestore = true;
+                                    }
+                                }
+                                catch { }
+                            }
+                            if (shouldRestore)
+                            {
+                                openPayload["appSelfActivated"] = true;
+                                openPayload["focusRestored"] = ActivateWindowReliably(prevFg);
+                            }
                         }
                     }
-                    EmitJson(new Dictionary<string, object> { { "ok", true }, { "target", target }, { "activate", activate } });
+                    EmitJson(openPayload);
                     break;
                 }
 

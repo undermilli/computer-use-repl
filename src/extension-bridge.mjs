@@ -12,7 +12,7 @@ import {
   registerAllowedExtensionId
 } from "./native-messaging.mjs";
 
-const BRIDGE_VERSION = "1.1.8";
+const BRIDGE_VERSION = "1.1.9";
 
 const WS_MAGIC = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 const MAX_FRAME_BYTES = 32 * 1024 * 1024; // 32 MiB (large full-page PNG screenshots)

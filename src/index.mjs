@@ -319,7 +319,7 @@ If context was compacted mid-task, call \`await cua.rewriteDocumentation()\`.
 For required manual user steps (login, 2FA, CAPTCHA, payment), call \`await cua.requestTakeover(reason)\` and wait for the user.`;
 
 const server = new Server(
-  { name: "computer-use-repl", version: "1.1.8" },
+  { name: "computer-use-repl", version: "1.1.9" },
   { capabilities: { tools: {} } }
 );
 

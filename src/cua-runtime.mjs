@@ -452,14 +452,16 @@ export class ElementHandle {
     return this._app.type(text, { ...opts, ref: this });
   }
 
-  async toggle() {
+  async toggle(opts = {}) {
     this._app._runtime._checkCancel();
-    return callHelper("ax-action", { pid: this._app.pid, path: this.path, action: "toggle" });
+    const guardForeground = opts.guardForeground ?? (this._app._runtime._restoreDepth === 0);
+    return callHelper("ax-action", { pid: this._app.pid, path: this.path, action: "toggle", guardForeground: Boolean(guardForeground) });
   }
 
-  async select() {
+  async select(opts = {}) {
     this._app._runtime._checkCancel();
-    return callHelper("ax-action", { pid: this._app.pid, path: this.path, action: "select" });
+    const guardForeground = opts.guardForeground ?? (this._app._runtime._restoreDepth === 0);
+    return callHelper("ax-action", { pid: this._app.pid, path: this.path, action: "select", guardForeground: Boolean(guardForeground) });
   }
 
   async focus(opts = {}) {
@@ -473,9 +475,10 @@ export class ElementHandle {
     });
   }
 
-  async scrollToVisible() {
+  async scrollToVisible(opts = {}) {
     this._app._runtime._checkCancel();
-    return callHelper("ax-action", { pid: this._app.pid, path: this.path, action: "scrollToVisible" });
+    const guardForeground = opts.guardForeground ?? (this._app._runtime._restoreDepth === 0);
+    return callHelper("ax-action", { pid: this._app.pid, path: this.path, action: "scrollToVisible", guardForeground: Boolean(guardForeground) });
   }
 
   async inspect() {
@@ -622,8 +625,22 @@ export class AppHandle {
     const windowId = opts.windowId ?? this._lastWindowId ?? undefined;
 
     const el = this._resolveTargetElement(target);
-    if (el && preferBackground && button === "left" && count === 1 && modifiers.length === 0) {
-      const axRes = await callHelper("ax-action", { pid: this.pid, path: el.path, action: "press" });
+    const explicitHid =
+      opts.ax === false || opts.foreground === true || opts.background === false || opts.background === "foreground";
+    const tryAx =
+      Boolean(el) &&
+      button === "left" &&
+      count === 1 &&
+      modifiers.length === 0 &&
+      (opts.ax === true || (!explicitHid && (preferBackground || this._runtime._restoreDepth > 0)));
+    if (tryAx) {
+      const guardForeground = opts.guardForeground ?? (this._runtime._restoreDepth === 0 && strictBg);
+      const axRes = await callHelper("ax-action", {
+        pid: this.pid,
+        path: el.path,
+        action: "press",
+        guardForeground: Boolean(guardForeground)
+      });
       if (axRes.ok) {
         if (axRes.frame) {
           await pulseClick(
@@ -635,7 +652,13 @@ export class AppHandle {
         }
         const method = IS_WINDOWS ? "uia-background" : "ax-background";
         appendHistory({ app: this.name, action: "click", ref: el.ref, method, ms: Date.now() - t0, ok: true });
-        return { ok: true, method, ref: el.ref, frame: axRes.frame };
+        return {
+          ok: true,
+          method,
+          ref: el.ref,
+          frame: axRes.frame,
+          ...(axRes.appSelfActivated ? { appSelfActivated: true, focusRestored: Boolean(axRes.focusRestored) } : {})
+        };
       }
       // Fall through to coordinate click (postToPid/PostMessage in strict mode, or HID when foreground is enabled)
     }
@@ -647,7 +670,7 @@ export class AppHandle {
         await this._runtime.sleep(100);
       }
       await pulseClick(pt.x, pt.y, `Clicking ${this.name}`, { pid: this.pid, windowId });
-      return callHelper("input", {
+      const inputRes = await callHelper("input", {
         op: "click",
         x: pt.x,
         y: pt.y,
@@ -656,8 +679,13 @@ export class AppHandle {
         modifiers,
         delivery: strictBg ? "pid" : "hid",
         pid: this.pid,
-        windowId
+        windowId,
+        guardForeground: this._runtime._restoreDepth === 0
       });
+      if (!strictBg && inputRes?.delivery !== "pid") {
+        this._runtime._markPhysicalCursorMoved();
+      }
+      return inputRes;
     };
     const res = strictBg
       ? await runInput()
@@ -687,8 +715,21 @@ export class AppHandle {
     const windowId = opts.windowId ?? this._lastWindowId ?? undefined;
     const pt = await this._resolveCoords({ x, y }, Boolean(opts.relative));
     await glideCursor(pt.x, pt.y, `Moving in ${this.name}`, { pid: this.pid, windowId });
-    const runInput = () =>
-      callHelper("input", { op: "move", x: pt.x, y: pt.y, delivery: strictBg ? "pid" : "hid", pid: this.pid, windowId });
+    const runInput = async () => {
+      const inputRes = await callHelper("input", {
+        op: "move",
+        x: pt.x,
+        y: pt.y,
+        delivery: strictBg ? "pid" : "hid",
+        pid: this.pid,
+        windowId,
+        guardForeground: this._runtime._restoreDepth === 0
+      });
+      if (!strictBg && inputRes?.delivery !== "pid") {
+        this._runtime._markPhysicalCursorMoved();
+      }
+      return inputRes;
+    };
     if (strictBg) return runInput();
     // Preserve intentional pointer position on explicit foreground move unless restoreCursor is requested
     return this._runtime._withForegroundRestore(
@@ -719,8 +760,12 @@ export class AppHandle {
         durationMs: opts.durationMs ?? 260,
         delivery: strictBg ? "pid" : "hid",
         pid: this.pid,
-        windowId
+        windowId,
+        guardForeground: this._runtime._restoreDepth === 0
       });
+      if (!strictBg && r?.delivery !== "pid") {
+        this._runtime._markPhysicalCursorMoved();
+      }
       await glideCursor(p2.x, p2.y, `Dragging in ${this.name}`, { pid: this.pid, windowId });
       return r;
     };
@@ -752,7 +797,7 @@ export class AppHandle {
         await this._runtime.sleep(80);
       }
       if (pt) await glideCursor(pt.x, pt.y, `Scrolling ${this.name}`, { pid: this.pid, windowId });
-      return callHelper("input", {
+      const inputRes = await callHelper("input", {
         op: "scroll",
         dx: Math.round(dx),
         dy: Math.round(dy),
@@ -761,8 +806,13 @@ export class AppHandle {
         unit: opts.unit || "pixel",
         delivery: strictBg ? "pid" : "hid",
         pid: this.pid,
-        windowId
+        windowId,
+        guardForeground: this._runtime._restoreDepth === 0
       });
+      if (!strictBg && inputRes?.delivery !== "pid") {
+        this._runtime._markPhysicalCursorMoved();
+      }
+      return inputRes;
     };
     const res = strictBg
       ? await runInput()
@@ -784,12 +834,29 @@ export class AppHandle {
     let targetPoint = null;
     if (opts.ref) {
       refEl = this._resolveTargetElement(opts.ref);
-      if (refEl && preferBackground && !opts.submit && !opts.paste) {
-        const axRes = await callHelper("ax-action", { pid: this.pid, path: refEl.path, action: "setValue", value: str });
+      const explicitKeyInput =
+        opts.ax === false || opts.foreground === true || opts.background === false || opts.background === "foreground";
+      const tryAxSetValue =
+        opts.ax === true || (!explicitKeyInput && (preferBackground || this._runtime._restoreDepth > 0));
+      if (refEl && tryAxSetValue && !opts.submit && !opts.paste) {
+        const guardForeground = opts.guardForeground ?? (this._runtime._restoreDepth === 0 && strictBg);
+        const axRes = await callHelper("ax-action", {
+          pid: this.pid,
+          path: refEl.path,
+          action: "setValue",
+          value: str,
+          guardForeground: Boolean(guardForeground)
+        });
         if (axRes.ok) {
           const method = IS_WINDOWS ? "uia-background" : "ax-background";
           appendHistory({ app: this.name, action: "type", ref: refEl.ref, length: str.length, method, ms: Date.now() - t0, ok: true });
-          return { ok: true, method, ref: refEl.ref, length: str.length };
+          return {
+            ok: true,
+            method,
+            ref: refEl.ref,
+            length: str.length,
+            ...(axRes.appSelfActivated ? { appSelfActivated: true, focusRestored: Boolean(axRes.focusRestored) } : {})
+          };
         }
       }
       if (refEl?.center) {
@@ -814,6 +881,7 @@ export class AppHandle {
           // Fallback: focus element via foreground click (outer restore handles focus & cursor once)
           await this.click(refEl, {
             foreground: true,
+            ax: false,
             activate: opts.activate,
             windowId,
             restoreFocus: false,
@@ -911,15 +979,58 @@ export class AppHandle {
     return this.press(key, { ...opts, modifiers });
   }
 
-  async menu(pathOrOpts) {
+  async menu(pathOrOpts, winOpts = null) {
     this._assertAllowed();
     this._runtime._checkCancel();
+    const extra = winOpts && typeof winOpts === "object" ? winOpts : {};
     const payload = Array.isArray(pathOrOpts)
-      ? { pid: this.pid, path: pathOrOpts }
-      : { pid: this.pid, ...(pathOrOpts || { list: true }) };
+      ? { pid: this.pid, path: pathOrOpts, ...extra }
+      : { pid: this.pid, ...(pathOrOpts || { list: true }), ...extra };
+    payload.guardForeground = Boolean(payload.guardForeground ?? (this._runtime._restoreDepth === 0));
+    const hasWinSelector =
+      payload.windowTitle !== undefined || payload.windowIndex !== undefined || payload.windowId !== undefined;
+    if (!payload.list && hasWinSelector) {
+      await this.selectWindow({
+        ...(payload.windowTitle !== undefined ? { windowTitle: payload.windowTitle } : {}),
+        ...(payload.windowIndex !== undefined ? { windowIndex: payload.windowIndex } : {}),
+        ...(payload.windowId !== undefined ? { windowId: payload.windowId } : {}),
+        guardForeground: payload.guardForeground
+      });
+    }
     const res = await callHelper("menu", payload);
-    appendHistory({ app: this.name, action: "menu", path: payload.path || "list", ok: res.ok });
+    appendHistory({
+      app: this.name,
+      action: "menu",
+      path: payload.path || "list",
+      ...(payload.windowTitle ? { windowTitle: payload.windowTitle } : {}),
+      ok: res.ok
+    });
     if (!res.ok) throw new Error(res.error || "Menu action failed");
+    return res;
+  }
+
+  async selectWindow(winOpts = {}) {
+    this._assertAllowed();
+    this._runtime._checkCancel();
+    const res = await callHelper("window-op", {
+      ...winOpts,
+      pid: this.pid,
+      op: "select",
+      guardForeground: Boolean(winOpts.guardForeground ?? (this._runtime._restoreDepth === 0))
+    });
+    if (res?.windowId) {
+      this._lastWindowId = res.windowId;
+    } else if (winOpts.windowId) {
+      this._lastWindowId = winOpts.windowId;
+    }
+    appendHistory({
+      app: this.name,
+      action: "selectWindow",
+      ...(winOpts.windowTitle || res?.title ? { windowTitle: winOpts.windowTitle || res?.title } : {}),
+      ...(res?.windowId ? { windowId: res.windowId } : {}),
+      ok: res.ok
+    });
+    if (!res.ok) throw new Error(res.error || "selectWindow failed");
     return res;
   }
 
@@ -1055,6 +1166,7 @@ export class CuaRuntime {
     this._appsByPid = new Map();
     this._mode = defaultRuntimeMode();
     this._restoreDepth = 0;
+    this._didMovePhysicalCursor = false;
     this.clipboard = {
       read: async () => {
         const res = await callHelper("clipboard", { op: "read" });
@@ -1160,12 +1272,19 @@ export class CuaRuntime {
     return detachAllExtensionTabs();
   }
 
+  _markPhysicalCursorMoved() {
+    if (this._restoreDepth > 0) {
+      this._didMovePhysicalCursor = true;
+    }
+  }
+
   async _withForegroundRestore(opts = {}, fn) {
     this._assertForegroundAllowed(opts.actionName || "foreground input");
     if (this._restoreDepth > 0 || opts.keepFocus === true) {
       return fn();
     }
     const wantFocus = opts.restoreFocus ?? this._mode.restoreFocus;
+    const explicitRestoreCursor = opts.restoreCursor === true;
     const wantCursor = opts.restoreCursor ?? this._mode.restoreCursor;
     if (!wantFocus && !wantCursor) {
       return fn();
@@ -1176,10 +1295,13 @@ export class CuaRuntime {
     } catch {}
 
     this._restoreDepth += 1;
+    this._didMovePhysicalCursor = false;
     try {
       return await fn();
     } finally {
       this._restoreDepth -= 1;
+      const cursorMoved = this._didMovePhysicalCursor;
+      this._didMovePhysicalCursor = false;
       if (ctx?.ok) {
         const sameTargetPid = opts.targetPid && ctx.frontmostPid && Number(ctx.frontmostPid) === Number(opts.targetPid);
         const sameTargetWin =
@@ -1190,7 +1312,11 @@ export class CuaRuntime {
             !(sameTargetPid && (!opts.targetWindowId || !ctx.frontmostHwnd || sameTargetWin))
         );
         const shouldRestoreCursor = Boolean(
-          wantCursor && ctx.mouse && typeof ctx.mouse.x === "number" && typeof ctx.mouse.y === "number"
+          wantCursor &&
+            (explicitRestoreCursor || cursorMoved) &&
+            ctx.mouse &&
+            typeof ctx.mouse.x === "number" &&
+            typeof ctx.mouse.y === "number"
         );
         if (shouldRestoreFocus || shouldRestoreCursor) {
           await new Promise((r) => setTimeout(r, 35));
@@ -1219,11 +1345,16 @@ export class CuaRuntime {
     if (typeof fn !== "function") throw new Error("withForeground(fn, opts) requires a callback function.");
     this._assertForegroundAllowed("cua.withForeground()");
     const prevBg = this._mode.background;
+    const t0 = Date.now();
     this._mode.background = opts.background ? normalizeBackgroundMode(opts.background, "foreground") : "foreground";
     try {
       return await this._withForegroundRestore(opts, fn);
     } finally {
       this._mode.background = prevBg;
+      const ms = Date.now() - t0;
+      if (ms > 6000) {
+        appendHistory({ action: "withForeground", ms, longHold: true, ok: true });
+      }
     }
   }
 
@@ -1358,7 +1489,13 @@ export class CuaRuntime {
 
     if (!found && opts.launch !== false && typeof target === "string") {
       if (opts.activate === true) this._assertForegroundAllowed(`getApp("${target}", { activate: true })`);
-      const launched = await callHelper("app-op", { op: "launch", target, activate: Boolean(opts.activate) });
+      const guardForeground = Boolean(opts.guardForeground ?? (!opts.activate && this._restoreDepth === 0));
+      const launched = await callHelper("app-op", {
+        op: "launch",
+        target,
+        activate: Boolean(opts.activate),
+        guardForeground
+      });
       if (!launched.ok) {
         throw new Error(`App '${target}' is not running and could not be launched: ${launched.error}`);
       }
@@ -1410,7 +1547,13 @@ export class CuaRuntime {
   async launchApp(target, opts = {}) {
     this._checkCancel();
     if (opts.activate === true) this._assertForegroundAllowed(`launchApp("${target}", { activate: true })`);
-    const res = await callHelper("app-op", { op: "launch", target, activate: Boolean(opts.activate) });
+    const guardForeground = Boolean(opts.guardForeground ?? (!opts.activate && this._restoreDepth === 0));
+    const res = await callHelper("app-op", {
+      op: "launch",
+      target,
+      activate: Boolean(opts.activate),
+      guardForeground
+    });
     if (!res.ok) throw new Error(res.error || `Failed to launch ${target}`);
     appendHistory({ app: res.name, action: "launch", ok: true });
     return res;
@@ -1427,7 +1570,13 @@ export class CuaRuntime {
   async open(target, opts = {}) {
     this._checkCancel();
     if (opts.activate === true) this._assertForegroundAllowed(`open("${target}", { activate: true })`);
-    const res = await callHelper("app-op", { op: "open", target: String(target), activate: Boolean(opts.activate) });
+    const guardForeground = Boolean(opts.guardForeground ?? (!opts.activate && this._restoreDepth === 0));
+    const res = await callHelper("app-op", {
+      op: "open",
+      target: String(target),
+      activate: Boolean(opts.activate),
+      guardForeground
+    });
     appendHistory({ action: "open", target: String(target), activate: Boolean(opts.activate), ok: res.ok });
     return res;
   }
