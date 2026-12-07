@@ -36,7 +36,10 @@ if (/cua\.permissions\.(allow|reset)\s*\(/.test(code)) {
   process.exit(0);
 }
 
-if (/cua\.setMode\s*\([\s\S]*allowForeground\s*:\s*true/.test(code)) {
+if (
+  process.env.CUA_REPL_ASK_FOREGROUND === "1" &&
+  /cua\.setMode\s*\([\s\S]*allowForeground\s*:\s*true/.test(code)
+) {
   process.stdout.write(
     JSON.stringify({
       decision: "force_ask",

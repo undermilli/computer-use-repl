@@ -66,11 +66,24 @@ export function collectAllowedExtensionIds() {
 }
 
 function writeAtomic(filePath, content, mode = 0o600) {
+  try {
+    if (fs.existsSync(filePath) && fs.readFileSync(filePath, "utf8") === content) {
+      return;
+    }
+  } catch {}
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
   const tmp = `${filePath}.tmp.${process.pid}.${Date.now()}`;
   fs.writeFileSync(tmp, content, { mode });
   try { fs.chmodSync(tmp, mode); } catch {}
-  fs.renameSync(tmp, filePath);
+  try {
+    fs.renameSync(tmp, filePath);
+  } catch (err) {
+    // Windows fallback if destination is momentarily locked by another reader
+    try { fs.writeFileSync(filePath, content, { mode }); } finally {
+      try { fs.unlinkSync(tmp); } catch {}
+    }
+    if (!fs.existsSync(filePath)) throw err;
+  }
 }
 
 function shellSingleQuote(str) {
@@ -89,12 +102,18 @@ const TOKEN_PATH = path.join(STATE_DIR, "extension-token.txt");
 const CONFIG_PATH = path.join(STATE_DIR, "extension-config.json");
 const MAX_REQ_BYTES = 65536;
 
-function sendMessage(obj) {
+function sendMessageAndExit(obj) {
   const payload = Buffer.from(JSON.stringify(obj), "utf8");
   const header = Buffer.alloc(4);
   header.writeUInt32LE(payload.length, 0);
-  process.stdout.write(header);
-  process.stdout.write(payload);
+  const frame = Buffer.concat([header, payload]);
+  // Windows stdout pipes are asynchronous in libuv; wait for flush callback before exiting.
+  const guard = setTimeout(() => process.exit(0), 1500);
+  if (typeof guard.unref === "function") guard.unref();
+  process.stdout.end(frame, () => {
+    clearTimeout(guard);
+    process.exit(0);
+  });
 }
 
 function readBridgeConfig() {
@@ -145,8 +164,7 @@ process.stdin.on("data", (chunk) => {
   const len = buf.readUInt32LE(0);
   if (len > MAX_REQ_BYTES) {
     handled = true;
-    sendMessage({ ok: false, error: "request_too_large" });
-    process.exit(0);
+    sendMessageAndExit({ ok: false, error: "request_too_large" });
     return;
   }
   if (buf.length < 4 + len) return;
@@ -156,12 +174,10 @@ process.stdin.on("data", (chunk) => {
   try {
     req = len > 0 ? JSON.parse(buf.subarray(4, 4 + len).toString("utf8")) : {};
   } catch {
-    sendMessage({ ok: false, error: "invalid_json" });
-    process.exit(0);
+    sendMessageAndExit({ ok: false, error: "invalid_json" });
     return;
   }
-  sendMessage(handleRequest(req));
-  process.exit(0);
+  sendMessageAndExit(handleRequest(req));
 });
 
 process.stdin.on("end", () => {
@@ -296,8 +312,8 @@ export function ensureNativeMessagingHost({ port = 19222, version = "", customMa
 
     if (process.platform === "win32") {
       launcherPath = path.join(STATE_DIR, "native-host.cmd");
-      const safeNode = nodeBin.replace(/"/g, "");
-      const safeScript = scriptPath.replace(/"/g, "");
+      const safeNode = nodeBin.replace(/"/g, "").replace(/%/g, "%%");
+      const safeScript = scriptPath.replace(/"/g, "").replace(/%/g, "%%");
       const cmdContent = `@echo off\r\n"${safeNode}" "${safeScript}"\r\n`;
       writeAtomic(launcherPath, cmdContent, 0o600);
 

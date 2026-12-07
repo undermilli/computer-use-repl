@@ -134,6 +134,41 @@ jobs:
             send({ jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "js", arguments: { code: "await cua.checkPermissions()", title: "CI check" } } });
             const callRes = await waitFor(3);
             if (callRes.result.isError) throw new Error("MCP js call failed: " + JSON.stringify(callRes));
+            // Verify Windows Native Messaging host (.cmd + HKCU registry + 4-byte LE stdio pipe flush)
+            const fs = require("fs");
+            const path = require("path");
+            const { execFileSync } = require("child_process");
+            const stateDir = process.env.CUA_REPL_STATE_DIR;
+            const regOut = execFileSync("reg", ["query", "HKCU\\Software\\Google\\Chrome\\NativeMessagingHosts\\com.undermilli.computer_use_repl", "/ve"], { encoding: "utf8" });
+            if (!regOut.includes("com.undermilli.computer_use_repl.json")) throw new Error("Missing HKCU Chrome native host key: " + regOut);
+            const manifest = JSON.parse(fs.readFileSync(path.join(stateDir, "com.undermilli.computer_use_repl.json"), "utf8"));
+            if (!manifest.allowed_origins.includes("chrome-extension://lfgcjpbmjdmgaopajdlhkhfbhgkihdfk/")) throw new Error("Missing official CWS origin");
+            const tokenExpected = fs.readFileSync(path.join(stateDir, "extension-token.txt"), "utf8").trim();
+            const nmReply = await new Promise((resolve, reject) => {
+              const nh = spawn("cmd.exe", ["/d", "/c", manifest.path], { stdio: ["pipe", "pipe", "pipe"] });
+              let out = Buffer.alloc(0);
+              let err = "";
+              nh.stdout.on("data", (d) => { out = Buffer.concat([out, d]); });
+              nh.stderr.on("data", (d) => { err += d.toString("utf8"); });
+              nh.on("error", reject);
+              nh.on("close", (code) => {
+                if (code !== 0) return reject(new Error("native-host.cmd exit " + code + ": " + err));
+                if (out.length < 4) return reject(new Error("short stdout from native-host.cmd: " + out.length + " " + err));
+                const len = out.readUInt32LE(0);
+                if (out.length !== 4 + len) return reject(new Error("frame length mismatch: " + out.length + " vs " + (4 + len)));
+                resolve(JSON.parse(out.subarray(4).toString("utf8")));
+              });
+              const body = Buffer.from(JSON.stringify({ type: "get_config" }), "utf8");
+              const hdr = Buffer.alloc(4);
+              hdr.writeUInt32LE(body.length, 0);
+              nh.stdin.write(hdr);
+              nh.stdin.write(body);
+              nh.stdin.end();
+            });
+            if (!nmReply.ok || nmReply.host !== "127.0.0.1" || nmReply.token !== tokenExpected) {
+              throw new Error("Windows native-host.cmd reply mismatch: " + JSON.stringify({ ...nmReply, token: "***" }));
+            }
+            console.log("Windows Native Messaging host E2E passed! port=" + nmReply.port);
             send({ jsonrpc: "2.0", id: 4, method: "tools/call", params: { name: "turn_ended", arguments: {} } });
             await waitFor(4);
             child.kill();
