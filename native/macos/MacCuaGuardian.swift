@@ -1,14 +1,16 @@
 import Foundation
 import AppKit
+import CoreGraphics
 import Darwin
 
 // MARK: - Runtime Paths (Isolated via MAC_CUA_STATE_DIR / PLUGIN_DATA)
 
 let stateDir: String = {
     let env = ProcessInfo.processInfo.environment
+    if let d = env["CUA_REPL_STATE_DIR"], !d.isEmpty { return d }
     if let d = env["MAC_CUA_STATE_DIR"], !d.isEmpty { return d }
     if let d = env["PLUGIN_DATA"], !d.isEmpty { return d }
-    return (NSHomeDirectory() as NSString).appendingPathComponent(".macos-cua-repl")
+    return (NSHomeDirectory() as NSString).appendingPathComponent(".computer-use-repl")
 }()
 
 let bannerPrefix: String = {
@@ -110,6 +112,7 @@ class GuardianAppDelegate: NSObject, NSApplicationDelegate {
     private var isActive = false
     private var escMonitor: Any? = nil
     private var idleTimer: Timer? = nil
+    private var cursorHideTimer: Timer? = nil
     private var serverSocket: Int32 = -1
     private var currentCursorTopLeft = CGPoint(x: 200, y: 200)
 
@@ -163,9 +166,9 @@ class GuardianAppDelegate: NSObject, NSApplicationDelegate {
         cursorPanel.isOpaque = false
         cursorPanel.backgroundColor = .clear
         cursorPanel.hasShadow = false
-        cursorPanel.level = .screenSaver
+        cursorPanel.level = .normal
         cursorPanel.ignoresMouseEvents = true
-        cursorPanel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
+        cursorPanel.collectionBehavior = [.ignoresCycle]
         cursorView = AgentCursorView(frame: NSRect(x: 0, y: 0, width: 48, height: 48))
         cursorPanel.contentView = cursorView
     }
@@ -226,10 +229,93 @@ class GuardianAppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    private func resetCursorHideTimer() {
+        cursorHideTimer?.invalidate()
+        cursorHideTimer = Timer.scheduledTimer(withTimeInterval: 2.5, repeats: false) { [weak self] _ in
+            self?.cursorPanel.orderOut(nil)
+        }
+    }
+
+    private func extractAppName(from title: String?) -> String? {
+        guard let t = title?.trimmingCharacters(in: .whitespacesAndNewlines), !t.isEmpty else { return nil }
+        for prefix in ["Clicking ", "Scrolling ", "Moving in ", "Dragging in "] {
+            if t.hasPrefix(prefix) {
+                let name = String(t.dropFirst(prefix.count)).trimmingCharacters(in: .whitespacesAndNewlines)
+                if !name.isEmpty { return name }
+            }
+        }
+        return nil
+    }
+
+    private func resolveTargetWindow(windowId: Int?, pid: Int?, title: String?, point: CGPoint) -> (Int, Int)? {
+        guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else {
+            return nil
+        }
+        let myWinNum = cursorPanel.windowNumber
+        let bannerWinNum = bannerPanel.windowNumber
+
+        func boundsContains(_ info: [String: Any], _ pt: CGPoint) -> Bool {
+            guard let b = info[kCGWindowBounds as String] as? [String: Any],
+                  let x = (b["X"] as? NSNumber)?.doubleValue,
+                  let y = (b["Y"] as? NSNumber)?.doubleValue,
+                  let w = (b["Width"] as? NSNumber)?.doubleValue,
+                  let h = (b["Height"] as? NSNumber)?.doubleValue,
+                  w >= 16, h >= 16 else { return false }
+            return Double(pt.x) >= x && Double(pt.x) <= x + w && Double(pt.y) >= y && Double(pt.y) <= y + h
+        }
+
+        func validEntry(_ info: [String: Any]) -> (Int, Int, Int, String)? {
+            guard let num = (info[kCGWindowNumber as String] as? NSNumber)?.intValue,
+                  num > 0, num != myWinNum, num != bannerWinNum else { return nil }
+            let layer = (info[kCGWindowLayer as String] as? NSNumber)?.intValue ?? 0
+            let ownerPid = (info[kCGWindowOwnerPID as String] as? NSNumber)?.intValue ?? 0
+            let ownerName = (info[kCGWindowOwnerName as String] as? String) ?? ""
+            guard let b = info[kCGWindowBounds as String] as? [String: Any],
+                  let w = (b["Width"] as? NSNumber)?.doubleValue,
+                  let h = (b["Height"] as? NSNumber)?.doubleValue,
+                  w >= 16, h >= 16 else { return nil }
+            return (num, layer, ownerPid, ownerName)
+        }
+
+        if let wid = windowId, wid > 0 {
+            for info in list {
+                if let (num, layer, _, _) = validEntry(info), num == wid {
+                    return (num, layer)
+                }
+            }
+        }
+
+        if let targetPid = pid, targetPid > 0 {
+            var firstPidMatch: (Int, Int)? = nil
+            for info in list {
+                guard let (num, layer, ownerPid, _) = validEntry(info), ownerPid == targetPid, layer >= 0 else { continue }
+                if boundsContains(info, point) { return (num, layer) }
+                if firstPidMatch == nil { firstPidMatch = (num, layer) }
+            }
+            if let hit = firstPidMatch { return hit }
+        }
+
+        if let appName = extractAppName(from: title) {
+            var firstNameMatch: (Int, Int)? = nil
+            for info in list {
+                guard let (num, layer, _, ownerName) = validEntry(info),
+                      layer >= 0,
+                      ownerName.caseInsensitiveCompare(appName) == .orderedSame else { continue }
+                if boundsContains(info, point) { return (num, layer) }
+                if firstNameMatch == nil { firstNameMatch = (num, layer) }
+            }
+            if let hit = firstNameMatch { return hit }
+        }
+
+        return nil
+    }
+
     private func deactivateSession() {
         isActive = false
         idleTimer?.invalidate()
         idleTimer = nil
+        cursorHideTimer?.invalidate()
+        cursorHideTimer = nil
         if let monitor = escMonitor {
             NSEvent.removeMonitor(monitor)
             escMonitor = nil
@@ -238,12 +324,20 @@ class GuardianAppDelegate: NSObject, NSApplicationDelegate {
         cursorPanel.orderOut(nil)
     }
 
-    private func glideCursor(to x: CGFloat, y: CGFloat, pulse: Bool) {
+    private func glideCursor(to x: CGFloat, y: CGFloat, pulse: Bool, windowId: Int?, pid: Int?, title: String?) {
         let target = CGPoint(x: x, y: y)
+        guard let (targetWinNum, targetLayer) = resolveTargetWindow(windowId: windowId, pid: pid, title: title, point: target) else {
+            cursorPanel.orderOut(nil)
+            resetIdleTimer()
+            return
+        }
+
+        let maxLayer = Int(CGWindowLevelForKey(.floatingWindow))
+        cursorPanel.level = NSWindow.Level(rawValue: min(max(0, targetLayer), maxLayer))
+
         let origin = topLeftToAppKit(target, panelSize: cursorPanel.frame.size)
         if !cursorPanel.isVisible {
             cursorPanel.setFrameOrigin(origin)
-            cursorPanel.orderFrontRegardless()
         } else {
             NSAnimationContext.runAnimationGroup { ctx in
                 ctx.duration = 0.16
@@ -251,10 +345,13 @@ class GuardianAppDelegate: NSObject, NSApplicationDelegate {
                 cursorPanel.animator().setFrameOrigin(origin)
             }
         }
+        // Sandwich cursor directly above the target window (behind any window in front of it, including the user's active window)
+        cursorPanel.order(.above, relativeTo: targetWinNum)
         currentCursorTopLeft = target
         if pulse {
             cursorView.pulseClick()
         }
+        resetCursorHideTimer()
         resetIdleTimer()
     }
 
@@ -270,14 +367,20 @@ class GuardianAppDelegate: NSObject, NSApplicationDelegate {
         case "cursor_move":
             let x = CGFloat((dict["x"] as? Double) ?? Double(currentCursorTopLeft.x))
             let y = CGFloat((dict["y"] as? Double) ?? Double(currentCursorTopLeft.y))
-            if !isActive { activateSession(title: dict["title"] as? String) }
-            glideCursor(to: x, y: y, pulse: false)
+            let windowId = (dict["windowId"] as? NSNumber)?.intValue
+            let pid = (dict["pid"] as? NSNumber)?.intValue
+            let title = dict["title"] as? String
+            if !isActive { activateSession(title: title) }
+            glideCursor(to: x, y: y, pulse: false, windowId: windowId, pid: pid, title: title)
             return ["ok": true]
         case "cursor_click":
             let x = CGFloat((dict["x"] as? Double) ?? Double(currentCursorTopLeft.x))
             let y = CGFloat((dict["y"] as? Double) ?? Double(currentCursorTopLeft.y))
-            if !isActive { activateSession(title: dict["title"] as? String) }
-            glideCursor(to: x, y: y, pulse: true)
+            let windowId = (dict["windowId"] as? NSNumber)?.intValue
+            let pid = (dict["pid"] as? NSNumber)?.intValue
+            let title = dict["title"] as? String
+            if !isActive { activateSession(title: title) }
+            glideCursor(to: x, y: y, pulse: true, windowId: windowId, pid: pid, title: title)
             return ["ok": true]
         case "turn_ended", "hide":
             deactivateSession()

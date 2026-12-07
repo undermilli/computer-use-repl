@@ -146,14 +146,31 @@ export async function notifySessionStart(title = "") {
   await sendGuardianCommand({ cmd: "session_start", title }, 600);
 }
 
-export async function glideCursor(x, y, title = "") {
-  if (isOverlayDisabled()) return;
-  await sendGuardianCommand({ cmd: "cursor_move", x, y, title }, 500);
+export function isCursorOverlayDisabled() {
+  return (
+    process.env.CUA_REPL_NO_CURSOR === "1" ||
+    process.env.CUA_REPL_NO_CURSOR === "true" ||
+    process.env.AGY_CUA_NO_CURSOR === "1" ||
+    process.env.AGY_CUA_NO_CURSOR === "true" ||
+    process.env.MAC_CUA_NO_CURSOR === "1" ||
+    process.env.MAC_CUA_NO_CURSOR === "true"
+  );
 }
 
-export async function pulseClick(x, y, title = "") {
-  if (isOverlayDisabled()) return;
-  await sendGuardianCommand({ cmd: "cursor_click", x, y, title }, 500);
+export async function glideCursor(x, y, title = "", target = {}) {
+  if (isOverlayDisabled() || isCursorOverlayDisabled()) return;
+  const payload = { cmd: "cursor_move", x, y, title };
+  if (target?.windowId) payload.windowId = target.windowId;
+  if (target?.pid) payload.pid = target.pid;
+  await sendGuardianCommand(payload, 500);
+}
+
+export async function pulseClick(x, y, title = "", target = {}) {
+  if (isOverlayDisabled() || isCursorOverlayDisabled()) return;
+  const payload = { cmd: "cursor_click", x, y, title };
+  if (target?.windowId) payload.windowId = target.windowId;
+  if (target?.pid) payload.pid = target.pid;
+  await sendGuardianCommand(payload, 500);
 }
 
 export async function notifyTurnEnded() {

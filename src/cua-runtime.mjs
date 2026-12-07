@@ -623,7 +623,12 @@ export class AppHandle {
       const axRes = await callHelper("ax-action", { pid: this.pid, path: el.path, action: "press" });
       if (axRes.ok) {
         if (axRes.frame) {
-          await pulseClick(axRes.frame.x + axRes.frame.width / 2, axRes.frame.y + axRes.frame.height / 2, `Clicking ${this.name}`);
+          await pulseClick(
+            axRes.frame.x + axRes.frame.width / 2,
+            axRes.frame.y + axRes.frame.height / 2,
+            `Clicking ${this.name}`,
+            { pid: this.pid, windowId }
+          );
         }
         const method = IS_WINDOWS ? "uia-background" : "ax-background";
         appendHistory({ app: this.name, action: "click", ref: el.ref, method, ms: Date.now() - t0, ok: true });
@@ -638,7 +643,7 @@ export class AppHandle {
         await callHelper("window-op", { pid: this.pid, op: "focus", windowId });
         await this._runtime.sleep(100);
       }
-      await pulseClick(pt.x, pt.y, `Clicking ${this.name}`);
+      await pulseClick(pt.x, pt.y, `Clicking ${this.name}`, { pid: this.pid, windowId });
       return callHelper("input", {
         op: "click",
         x: pt.x,
@@ -678,7 +683,7 @@ export class AppHandle {
     const strictBg = resolveStrictBackground(opts, this._runtime._mode);
     const windowId = opts.windowId ?? this._lastWindowId ?? undefined;
     const pt = await this._resolveCoords({ x, y }, Boolean(opts.relative));
-    await glideCursor(pt.x, pt.y, `Moving in ${this.name}`);
+    await glideCursor(pt.x, pt.y, `Moving in ${this.name}`, { pid: this.pid, windowId });
     const runInput = () =>
       callHelper("input", { op: "move", x: pt.x, y: pt.y, delivery: strictBg ? "pid" : "hid", pid: this.pid, windowId });
     if (strictBg) return runInput();
@@ -701,7 +706,7 @@ export class AppHandle {
         await callHelper("window-op", { pid: this.pid, op: "focus", windowId });
         await this._runtime.sleep(100);
       }
-      await glideCursor(p1.x, p1.y, `Dragging in ${this.name}`);
+      await glideCursor(p1.x, p1.y, `Dragging in ${this.name}`, { pid: this.pid, windowId });
       const r = await callHelper("input", {
         op: "drag",
         fromX: p1.x,
@@ -713,7 +718,7 @@ export class AppHandle {
         pid: this.pid,
         windowId
       });
-      await glideCursor(p2.x, p2.y, `Dragging in ${this.name}`);
+      await glideCursor(p2.x, p2.y, `Dragging in ${this.name}`, { pid: this.pid, windowId });
       return r;
     };
     const res = strictBg
@@ -743,7 +748,7 @@ export class AppHandle {
         await callHelper("window-op", { pid: this.pid, op: "focus", windowId });
         await this._runtime.sleep(80);
       }
-      if (pt) await glideCursor(pt.x, pt.y, `Scrolling ${this.name}`);
+      if (pt) await glideCursor(pt.x, pt.y, `Scrolling ${this.name}`, { pid: this.pid, windowId });
       return callHelper("input", {
         op: "scroll",
         dx: Math.round(dx),

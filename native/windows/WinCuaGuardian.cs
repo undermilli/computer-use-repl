@@ -39,11 +39,25 @@ namespace WinCuaGuardian
         public const byte AC_SRC_ALPHA = 0x01;
         public const int ULW_ALPHA = 0x00000002;
 
+        public static readonly IntPtr HWND_TOP = IntPtr.Zero;
         public static readonly IntPtr HWND_TOPMOST = new IntPtr(-1);
+        public const uint GW_HWNDPREV = 3;
         public const uint SWP_NOACTIVATE = 0x0010;
         public const uint SWP_NOSIZE = 0x0001;
         public const uint SWP_NOMOVE = 0x0002;
+        public const uint SWP_NOZORDER = 0x0004;
         public const uint SWP_SHOWWINDOW = 0x0040;
+
+        public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct RECT
+        {
+            public int Left;
+            public int Top;
+            public int Right;
+            public int Bottom;
+        }
 
         public delegate IntPtr LowLevelKeyboardProc(int nCode, IntPtr wParam, IntPtr lParam);
 
@@ -118,6 +132,27 @@ namespace WinCuaGuardian
         [DllImport("user32.dll", SetLastError = true)]
         public static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
 
+        [DllImport("user32.dll")]
+        public static extern IntPtr GetWindow(IntPtr hWnd, uint uCmd);
+
+        [DllImport("user32.dll")]
+        public static extern bool IsWindow(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        public static extern bool IsWindowVisible(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        public static extern bool IsIconic(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
+
+        [DllImport("user32.dll")]
+        public static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
+
+        [DllImport("user32.dll")]
+        public static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
+
         [DllImport("user32.dll", SetLastError = true)]
         public static extern IntPtr SetWindowsHookEx(int idHook, LowLevelKeyboardProc lpfn, IntPtr hMod, uint dwThreadId);
 
@@ -170,12 +205,15 @@ namespace WinCuaGuardian
 
     internal class LayeredOverlayForm : Form
     {
-        public LayeredOverlayForm(int width, int height)
+        private readonly bool _topmost;
+
+        public LayeredOverlayForm(int width, int height, bool topmost)
         {
+            _topmost = topmost;
             FormBorderStyle = FormBorderStyle.None;
             StartPosition = FormStartPosition.Manual;
             ShowInTaskbar = false;
-            TopMost = true;
+            TopMost = topmost;
             Size = new Size(width, height);
         }
 
@@ -189,7 +227,11 @@ namespace WinCuaGuardian
             get
             {
                 CreateParams cp = base.CreateParams;
-                cp.ExStyle |= Native.WS_EX_LAYERED | Native.WS_EX_TRANSPARENT | Native.WS_EX_TOPMOST | Native.WS_EX_NOACTIVATE | Native.WS_EX_TOOLWINDOW;
+                cp.ExStyle |= Native.WS_EX_LAYERED | Native.WS_EX_TRANSPARENT | Native.WS_EX_NOACTIVATE | Native.WS_EX_TOOLWINDOW;
+                if (_topmost)
+                {
+                    cp.ExStyle |= Native.WS_EX_TOPMOST;
+                }
                 return cp;
             }
         }
@@ -197,6 +239,27 @@ namespace WinCuaGuardian
         public void ShowTopmostNoActivate(int x, int y)
         {
             Native.SetWindowPos(Handle, Native.HWND_TOPMOST, x, y, Width, Height, Native.SWP_NOACTIVATE | Native.SWP_SHOWWINDOW);
+            Native.ShowWindow(Handle, Native.SW_SHOWNOACTIVATE);
+        }
+
+        public void ShowAboveTargetNoActivate(int x, int y, IntPtr targetHwnd)
+        {
+            if (targetHwnd == IntPtr.Zero || !Native.IsWindow(targetHwnd) || !Native.IsWindowVisible(targetHwnd) || Native.IsIconic(targetHwnd))
+            {
+                HideOverlay();
+                return;
+            }
+            // Place cursor directly above targetHwnd (behind any window in front of it, including the user's active window)
+            IntPtr aboveTarget = Native.GetWindow(targetHwnd, Native.GW_HWNDPREV);
+            if (aboveTarget == Handle)
+            {
+                Native.SetWindowPos(Handle, IntPtr.Zero, x, y, Width, Height, Native.SWP_NOZORDER | Native.SWP_NOACTIVATE | Native.SWP_SHOWWINDOW);
+            }
+            else
+            {
+                IntPtr insertAfter = aboveTarget != IntPtr.Zero ? aboveTarget : Native.HWND_TOP;
+                Native.SetWindowPos(Handle, insertAfter, x, y, Width, Height, Native.SWP_NOACTIVATE | Native.SWP_SHOWWINDOW);
+            }
             Native.ShowWindow(Handle, Native.SW_SHOWNOACTIVATE);
         }
 
@@ -216,7 +279,7 @@ namespace WinCuaGuardian
         private int _left;
         private int _top;
 
-        public BannerOverlay() : base(BannerW, BannerH)
+        public BannerOverlay() : base(BannerW, BannerH, true)
         {
             PositionTopCenter();
         }
@@ -284,26 +347,41 @@ namespace WinCuaGuardian
     internal sealed class CursorOverlay : LayeredOverlayForm
     {
         private const int PanelSize = 68;
+        private const long AutoHideMs = 2500;
         private readonly System.Windows.Forms.Timer _animTimer;
+        private readonly System.Windows.Forms.Timer _autoHideTimer;
         private float _curX = 200f;
         private float _curY = 200f;
         private float _startX = 200f;
         private float _startY = 200f;
         private float _targetX = 200f;
         private float _targetY = 200f;
+        private IntPtr _targetHwnd = IntPtr.Zero;
         private long _glideStartMs = 0;
         private long _pulseStartMs = 0;
         private bool _visible = false;
         private readonly Stopwatch _clock = Stopwatch.StartNew();
 
-        public CursorOverlay() : base(PanelSize, PanelSize)
+        public CursorOverlay() : base(PanelSize, PanelSize, false)
         {
             _animTimer = new System.Windows.Forms.Timer { Interval = 16 };
             _animTimer.Tick += OnAnimTick;
+            _autoHideTimer = new System.Windows.Forms.Timer { Interval = (int)AutoHideMs };
+            _autoHideTimer.Tick += delegate
+            {
+                _autoHideTimer.Stop();
+                HideCursor();
+            };
         }
 
-        public void GlideTo(float x, float y, bool pulse)
+        public void GlideTo(float x, float y, bool pulse, IntPtr targetHwnd)
         {
+            if (targetHwnd == IntPtr.Zero || !Native.IsWindow(targetHwnd) || !Native.IsWindowVisible(targetHwnd) || Native.IsIconic(targetHwnd))
+            {
+                HideCursor();
+                return;
+            }
+            _targetHwnd = targetHwnd;
             long now = _clock.ElapsedMilliseconds;
             if (!_visible)
             {
@@ -326,12 +404,16 @@ namespace WinCuaGuardian
             }
             RenderFrame(now);
             if (!_animTimer.Enabled) _animTimer.Start();
+            _autoHideTimer.Stop();
+            _autoHideTimer.Start();
         }
 
         public void HideCursor()
         {
             _visible = false;
+            _targetHwnd = IntPtr.Zero;
             _animTimer.Stop();
+            _autoHideTimer.Stop();
             HideOverlay();
         }
 
@@ -420,7 +502,7 @@ namespace WinCuaGuardian
                 }
                 Native.ApplyPerPixelBitmap(this, bmp, left, top);
             }
-            ShowTopmostNoActivate(left, top);
+            ShowAboveTargetNoActivate(left, top, _targetHwnd);
         }
     }
 
@@ -631,8 +713,11 @@ namespace WinCuaGuardian
                 {
                     float x = (float)GetDouble(req, "x", 200);
                     float y = (float)GetDouble(req, "y", 200);
+                    long wid = TryGetLong(req, "windowId");
+                    int pid = (int)TryGetLong(req, "pid");
                     if (!_isActive) ActivateSession(GetString(req, "title", ""));
-                    _cursor.GlideTo(x, y, false);
+                    IntPtr targetHwnd = ResolveTargetHwnd(wid, pid, (int)Math.Round(x), (int)Math.Round(y));
+                    _cursor.GlideTo(x, y, false, targetHwnd);
                     ResetIdleTimer();
                     return new Dictionary<string, object> { { "ok", true } };
                 }
@@ -641,8 +726,11 @@ namespace WinCuaGuardian
                 {
                     float x = (float)GetDouble(req, "x", 200);
                     float y = (float)GetDouble(req, "y", 200);
+                    long wid = TryGetLong(req, "windowId");
+                    int pid = (int)TryGetLong(req, "pid");
                     if (!_isActive) ActivateSession(GetString(req, "title", ""));
-                    _cursor.GlideTo(x, y, true);
+                    IntPtr targetHwnd = ResolveTargetHwnd(wid, pid, (int)Math.Round(x), (int)Math.Round(y));
+                    _cursor.GlideTo(x, y, true, targetHwnd);
                     ResetIdleTimer();
                     return new Dictionary<string, object> { { "ok", true } };
                 }
@@ -667,6 +755,53 @@ namespace WinCuaGuardian
                 default:
                     return new Dictionary<string, object> { { "ok", false }, { "error", "Unknown guardian cmd: " + cmd } };
             }
+        }
+
+        private static long TryGetLong(Dictionary<string, object> req, string key)
+        {
+            object val;
+            if (req == null || !req.TryGetValue(key, out val) || val == null) return 0;
+            try { return Convert.ToInt64(val, CultureInfo.InvariantCulture); } catch { return 0; }
+        }
+
+        private IntPtr ResolveTargetHwnd(long windowId, int pid, int x, int y)
+        {
+            if (windowId != 0)
+            {
+                IntPtr explicitHwnd = new IntPtr(windowId);
+                if (Native.IsWindow(explicitHwnd) && Native.IsWindowVisible(explicitHwnd) && !Native.IsIconic(explicitHwnd))
+                {
+                    return explicitHwnd;
+                }
+            }
+            if (pid > 0)
+            {
+                IntPtr selfCursor = _cursor.IsHandleCreated ? _cursor.Handle : IntPtr.Zero;
+                IntPtr selfBanner = _banner.IsHandleCreated ? _banner.Handle : IntPtr.Zero;
+                IntPtr hitAtPoint = IntPtr.Zero;
+                IntPtr firstMatch = IntPtr.Zero;
+                Native.EnumWindows(delegate(IntPtr hwnd, IntPtr lp)
+                {
+                    if (hwnd == selfCursor || hwnd == selfBanner) return true;
+                    if (!Native.IsWindowVisible(hwnd) || Native.IsIconic(hwnd)) return true;
+                    uint wpid;
+                    Native.GetWindowThreadProcessId(hwnd, out wpid);
+                    if ((int)wpid != pid) return true;
+                    Native.RECT r;
+                    if (!Native.GetWindowRect(hwnd, out r)) return true;
+                    if ((r.Right - r.Left) < 16 || (r.Bottom - r.Top) < 16) return true;
+                    if (firstMatch == IntPtr.Zero) firstMatch = hwnd;
+                    if (x >= r.Left && x <= r.Right && y >= r.Top && y <= r.Bottom)
+                    {
+                        hitAtPoint = hwnd;
+                        return false;
+                    }
+                    return true;
+                }, IntPtr.Zero);
+                if (hitAtPoint != IntPtr.Zero) return hitAtPoint;
+                if (firstMatch != IntPtr.Zero) return firstMatch;
+            }
+            return IntPtr.Zero;
         }
 
         private void StartTcpServer()

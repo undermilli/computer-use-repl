@@ -22896,13 +22896,22 @@ async function notifySessionStart(title = "") {
   if (!ok) return;
   await sendGuardianCommand({ cmd: "session_start", title }, 600);
 }
-async function glideCursor(x, y, title = "") {
-  if (isOverlayDisabled()) return;
-  await sendGuardianCommand({ cmd: "cursor_move", x, y, title }, 500);
+function isCursorOverlayDisabled() {
+  return process.env.CUA_REPL_NO_CURSOR === "1" || process.env.CUA_REPL_NO_CURSOR === "true" || process.env.AGY_CUA_NO_CURSOR === "1" || process.env.AGY_CUA_NO_CURSOR === "true" || process.env.MAC_CUA_NO_CURSOR === "1" || process.env.MAC_CUA_NO_CURSOR === "true";
 }
-async function pulseClick(x, y, title = "") {
-  if (isOverlayDisabled()) return;
-  await sendGuardianCommand({ cmd: "cursor_click", x, y, title }, 500);
+async function glideCursor(x, y, title = "", target = {}) {
+  if (isOverlayDisabled() || isCursorOverlayDisabled()) return;
+  const payload = { cmd: "cursor_move", x, y, title };
+  if (target?.windowId) payload.windowId = target.windowId;
+  if (target?.pid) payload.pid = target.pid;
+  await sendGuardianCommand(payload, 500);
+}
+async function pulseClick(x, y, title = "", target = {}) {
+  if (isOverlayDisabled() || isCursorOverlayDisabled()) return;
+  const payload = { cmd: "cursor_click", x, y, title };
+  if (target?.windowId) payload.windowId = target.windowId;
+  if (target?.pid) payload.pid = target.pid;
+  await sendGuardianCommand(payload, 500);
 }
 async function notifyTurnEnded() {
   await sendGuardianCommand({ cmd: "turn_ended" }, 600);
@@ -24767,7 +24776,12 @@ var AppHandle = class {
       const axRes = await callHelper("ax-action", { pid: this.pid, path: el.path, action: "press" });
       if (axRes.ok) {
         if (axRes.frame) {
-          await pulseClick(axRes.frame.x + axRes.frame.width / 2, axRes.frame.y + axRes.frame.height / 2, `Clicking ${this.name}`);
+          await pulseClick(
+            axRes.frame.x + axRes.frame.width / 2,
+            axRes.frame.y + axRes.frame.height / 2,
+            `Clicking ${this.name}`,
+            { pid: this.pid, windowId }
+          );
         }
         const method2 = IS_WINDOWS ? "uia-background" : "ax-background";
         appendHistory({ app: this.name, action: "click", ref: el.ref, method: method2, ms: Date.now() - t0, ok: true });
@@ -24780,7 +24794,7 @@ var AppHandle = class {
         await callHelper("window-op", { pid: this.pid, op: "focus", windowId });
         await this._runtime.sleep(100);
       }
-      await pulseClick(pt.x, pt.y, `Clicking ${this.name}`);
+      await pulseClick(pt.x, pt.y, `Clicking ${this.name}`, { pid: this.pid, windowId });
       return callHelper("input", {
         op: "click",
         x: pt.x,
@@ -24812,7 +24826,7 @@ var AppHandle = class {
     const strictBg = resolveStrictBackground(opts, this._runtime._mode);
     const windowId = opts.windowId ?? this._lastWindowId ?? void 0;
     const pt = await this._resolveCoords({ x, y }, Boolean(opts.relative));
-    await glideCursor(pt.x, pt.y, `Moving in ${this.name}`);
+    await glideCursor(pt.x, pt.y, `Moving in ${this.name}`, { pid: this.pid, windowId });
     const runInput = () => callHelper("input", { op: "move", x: pt.x, y: pt.y, delivery: strictBg ? "pid" : "hid", pid: this.pid, windowId });
     if (strictBg) return runInput();
     return this._runtime._withForegroundRestore(
@@ -24832,7 +24846,7 @@ var AppHandle = class {
         await callHelper("window-op", { pid: this.pid, op: "focus", windowId });
         await this._runtime.sleep(100);
       }
-      await glideCursor(p1.x, p1.y, `Dragging in ${this.name}`);
+      await glideCursor(p1.x, p1.y, `Dragging in ${this.name}`, { pid: this.pid, windowId });
       const r = await callHelper("input", {
         op: "drag",
         fromX: p1.x,
@@ -24844,7 +24858,7 @@ var AppHandle = class {
         pid: this.pid,
         windowId
       });
-      await glideCursor(p2.x, p2.y, `Dragging in ${this.name}`);
+      await glideCursor(p2.x, p2.y, `Dragging in ${this.name}`, { pid: this.pid, windowId });
       return r;
     };
     const res = strictBg ? await runInput() : await this._runtime._withForegroundRestore({ ...opts, targetPid: this.pid, targetWindowId: windowId }, runInput);
@@ -24871,7 +24885,7 @@ var AppHandle = class {
         await callHelper("window-op", { pid: this.pid, op: "focus", windowId });
         await this._runtime.sleep(80);
       }
-      if (pt) await glideCursor(pt.x, pt.y, `Scrolling ${this.name}`);
+      if (pt) await glideCursor(pt.x, pt.y, `Scrolling ${this.name}`, { pid: this.pid, windowId });
       return callHelper("input", {
         op: "scroll",
         dx: Math.round(dx),
@@ -25797,7 +25811,7 @@ Use \`nodeRepl.write(value)\` to emit extra text and \`await nodeRepl.emitImage(
 If context was compacted mid-task, call \`await cua.rewriteDocumentation()\`.
 For required manual user steps (login, 2FA, CAPTCHA, payment), call \`await cua.requestTakeover(reason)\` and wait for the user.`;
 var server = new Server(
-  { name: "computer-use-repl", version: "1.1.3" },
+  { name: "computer-use-repl", version: "1.1.4" },
   { capabilities: { tools: {} } }
 );
 server.setRequestHandler(ListToolsRequestSchema, async () => ({
