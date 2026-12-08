@@ -89,7 +89,7 @@ Register `scripts/run-mcp.mjs` as a cross-platform `stdio` MCP server:
 
 For unattended, zero-prompt background tab control **using your existing browser logins** with automatic tab grouping (`CUA`):
 
-- **Chrome Web Store (recommended — 1-click install, zero copy-paste)**: Install [**Computer Use REPL Bridge**](https://chromewebstore.google.com/detail/computer-use-repl-bridge/lfgcjpbmjdmgaopajdlhkhfbhgkihdfk) (ID: `lfgcjpbmjdmgaopajdlhkhfbhgkihdfk`, works on Chrome, Edge, Brave, Arc, Whale, Vivaldi, and Opera). On first startup, the local MCP server automatically registers the `com.undermilli.computer_use_repl` Native Messaging host for installed Chromium browsers, so the extension pairs automatically right after install with no token copy-paste.
+- **Chrome Web Store (recommended — 1-click install, zero copy-paste)**: Install [**Computer Use REPL Bridge**](https://chromewebstore.google.com/detail/computer-use-repl-bridge/lfgcjpbmjdmgaopajdlhkhfbhgkihdfk) (ID: `lfgcjpbmjdmgaopajdlhkhfbhgkihdfk`, works on Chrome, Edge, Brave, Arc, Whale, Vivaldi, and Opera) in your **external desktop Chromium browser** *(or ask your agent to open it directly via `await cua.openExtensionStore()`)*. On first startup, the local MCP server automatically registers the `com.undermilli.computer_use_repl` Native Messaging host for installed Chromium browsers, so the extension pairs automatically right after install with no token copy-paste.
 - **Unpacked / Developer Mode**:
   1. Open `chrome://extensions` (or `edge://extensions`, `brave://extensions`, etc.) and enable **Developer mode**.
   2. Click **Load unpacked** and select the `extension/` folder inside this plugin.

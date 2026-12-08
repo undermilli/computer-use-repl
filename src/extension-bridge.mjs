@@ -7,12 +7,16 @@ import path from "node:path";
 import { STATE_DIR, ensureStateDir } from "./guardian-client.mjs";
 import {
   NATIVE_HOST_NAME,
+  OFFICIAL_EXTENSION_ID,
+  EXTENSION_STORE_URL,
   ensureNativeMessagingHost,
   getNativeMessagingStatus,
   registerAllowedExtensionId
 } from "./native-messaging.mjs";
 
-const BRIDGE_VERSION = "1.1.9";
+export { OFFICIAL_EXTENSION_ID, EXTENSION_STORE_URL };
+
+const BRIDGE_VERSION = "1.1.10";
 
 const WS_MAGIC = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 const MAX_FRAME_BYTES = 32 * 1024 * 1024; // 32 MiB (large full-page PNG screenshots)
@@ -289,7 +293,11 @@ class ExtensionClient {
 
   sendRpc(method, params = {}, timeoutMs = 20000) {
     if (!this.authenticated || this._closed) {
-      return Promise.reject(new Error("Browser extension bridge is not connected."));
+      return Promise.reject(
+        new Error(
+          `Browser extension bridge is not connected. Install Computer Use REPL Bridge in an external Chromium browser (call cua.openExtensionStore() after user confirmation, or copy URL): ${EXTENSION_STORE_URL}`
+        )
+      );
     }
     const id = this._nextRpcId++;
     return new Promise((resolve, reject) => {
@@ -441,6 +449,8 @@ export function getExtensionBridgeStatus() {
     enabled: _configuredPort > 0,
     listening: Boolean(_listeningPort),
     port: _listeningPort || _configuredPort,
+    officialExtensionId: OFFICIAL_EXTENSION_ID,
+    installUrl: EXTENSION_STORE_URL,
     tokenFile: EXTENSION_TOKEN_PATH,
     nativeHost: getNativeMessagingStatus(),
     nativeHostName: NATIVE_HOST_NAME,

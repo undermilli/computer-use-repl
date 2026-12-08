@@ -15,13 +15,16 @@ import {
 import { DOC_STATE, DOC_APP, DOC_BROWSER, DOC_FULL } from "./docs-templates.mjs";
 import {
   BrowserHandle,
+  OFFICIAL_EXTENSION_ID,
+  EXTENSION_STORE_URL,
   listAllBrowserTabs,
   normalizeBrowserName,
   getActivePortStatus,
   resetBrowserCdpCooldown,
   getExtensionBridgeStatus,
   registerExtensionId,
-  detachAllExtensionTabs
+  detachAllExtensionTabs,
+  openExtensionStoreInExternalBrowser
 } from "./browser-bridge.mjs";
 
 let _clipboardLockTail = Promise.resolve();
@@ -1162,7 +1165,7 @@ export class AppHandle {
 export class CuaRuntime {
   constructor(outputSink) {
     this._sink = outputSink;
-    this._docsShown = { state: false, app: false, browser: false };
+    this._docsShown = { state: false, app: false, browser: false, extInstallHint: false };
     this._appsByPid = new Map();
     this._mode = defaultRuntimeMode();
     this._restoreDepth = 0;
@@ -1270,6 +1273,51 @@ export class CuaRuntime {
 
   async detachBrowserTabs() {
     return detachAllExtensionTabs();
+  }
+
+  async openExtensionStore(opts = {}) {
+    this._checkCancel();
+    const activate = opts.activate !== false;
+    if (activate) {
+      this._assertForegroundAllowed("cua.openExtensionStore()");
+    }
+    const runningApps = Array.isArray(opts.runningApps)
+      ? opts.runningApps
+      : await this._listAppsRaw().catch(() => []);
+    const res = await openExtensionStoreInExternalBrowser({
+      browser: opts.browser,
+      activate,
+      url: opts.url,
+      runningApps,
+      dryRun: Boolean(opts.dryRun)
+    });
+    appendHistory({
+      action: "openExtensionStore",
+      browser: res.browser,
+      activate,
+      ...(res.dryRun ? { dryRun: true } : {}),
+      ok: Boolean(res.ok)
+    });
+    return { ...res, officialExtensionId: OFFICIAL_EXTENSION_ID };
+  }
+
+  _maybeBuildExtensionInstallHint(browserName, backend) {
+    if (browserName === "safari" || backend === "extension" || this._docsShown.extInstallHint) {
+      return null;
+    }
+    const extStatus = getExtensionBridgeStatus();
+    if (!extStatus.enabled || extStatus.connectedBrowsers.length > 0) {
+      return null;
+    }
+    this._docsShown.extInstallHint = true;
+    return [
+      "",
+      `Tip (shown once): Computer Use REPL Bridge extension is not connected (using fallback '${backend}').`,
+      `Offer once to install it in the user's EXTERNAL desktop Chromium browser (clicking links in chat may open an embedded webview where extensions cannot install; never open the store URL in the built-in browser subagent):`,
+      `- Offer to open it directly in Chrome/Edge/Brave via: await cua.openExtensionStore() (call only after the user agrees).`,
+      `- Also provide this plain URL in a copyable code block: ${EXTENSION_STORE_URL}`,
+      `- After install, it auto-pairs with zero token copy-paste. If the user declines, continue with the current fallback.`
+    ].join("\n");
   }
 
   _markPhysicalCursorMoved() {
@@ -1440,7 +1488,7 @@ export class CuaRuntime {
     } else if (extStatus.enabled && extStatus.listening) {
       lines.push(
         "",
-        `Extension Bridge: listening on 127.0.0.1:${extStatus.port} (no browser extension connected yet; token file: ${extStatus.tokenFile}).`
+        `Extension Bridge: listening on 127.0.0.1:${extStatus.port} (no browser extension connected yet). For zero-prompt auto-paired Chromium control, suggest installing Computer Use REPL Bridge in an external Chromium browser — offer await cua.openExtensionStore() after user confirmation or show ${EXTENSION_STORE_URL} in a plain copyable code block (token file: ${extStatus.tokenFile}).`
       );
     }
     const pendingPorts = activePorts.filter(
@@ -1637,6 +1685,12 @@ export class CuaRuntime {
     for (const t of tabs.slice(0, 20)) {
       out.push(`- [${t.backend}] id=${t.id} "${t.title}" (${t.url})`);
     }
+    const extConnected = tabs.some((t) => t.backend === "extension");
+    const fallbackBackend = extConnected
+      ? "extension"
+      : (tabs.find((t) => t.backend)?.backend || "none");
+    const hint = this._maybeBuildExtensionInstallHint(name, fallbackBackend);
+    if (hint) out.push(hint);
     if (!tabOpts.quiet) this._writeInternal(out.join("\n"));
     return handle;
   }
@@ -1650,6 +1704,8 @@ export class CuaRuntime {
       out.push(DOC_BROWSER, "", "---");
     }
     out.push(`Selected tab [${tab.browser}/${tab.backend}] id=${tab.id} "${tab.title}" (${tab.url})`);
+    const hint = this._maybeBuildExtensionInstallHint(tab.browser, tab.backend);
+    if (hint) out.push(hint);
     if (!opts.quiet) this._writeInternal(out.join("\n"));
     return tab;
   }
@@ -1663,6 +1719,8 @@ export class CuaRuntime {
       out.push(DOC_BROWSER, "", "---");
     }
     out.push(`Created tab [${tab.browser}/${tab.backend}] id=${tab.id} (${tab.url})`);
+    const hint = this._maybeBuildExtensionInstallHint(tab.browser, tab.backend);
+    if (hint) out.push(hint);
     if (!opts.quiet) this._writeInternal(out.join("\n"));
     return tab;
   }

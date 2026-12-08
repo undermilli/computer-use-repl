@@ -12,9 +12,10 @@ export const NATIVE_HOST_NAME = "com.undermilli.computer_use_repl";
 export const NATIVE_HOST_DESCRIPTION = "Computer Use REPL Bridge local pairing host";
 
 // Official published Chromium extension IDs (Chrome Web Store / Edge Add-ons).
-export const OFFICIAL_EXTENSION_IDS = [
-  "lfgcjpbmjdmgaopajdlhkhfbhgkihdfk"
-];
+export const OFFICIAL_EXTENSION_ID = "lfgcjpbmjdmgaopajdlhkhfbhgkihdfk";
+export const OFFICIAL_EXTENSION_IDS = [OFFICIAL_EXTENSION_ID];
+export const EXTENSION_STORE_URL =
+  `https://chromewebstore.google.com/detail/computer-use-repl-bridge/${OFFICIAL_EXTENSION_ID}`;
 
 export const EXTENSION_ID_RE = /^[a-p]{32}$/;
 export const BRIDGE_CONFIG_PATH = path.join(STATE_DIR, "extension-config.json");

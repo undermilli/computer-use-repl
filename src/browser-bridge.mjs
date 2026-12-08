@@ -4,10 +4,192 @@ import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import {
+  OFFICIAL_EXTENSION_ID,
+  EXTENSION_STORE_URL,
   getConnectedExtensionClients,
   getExtensionBridgeStatus,
   registerExtensionId
 } from "./extension-bridge.mjs";
+
+export { OFFICIAL_EXTENSION_ID, EXTENSION_STORE_URL };
+
+function extensionInstallHint(actionLabel, extra = "") {
+  const suffix = extra ? ` ${extra}` : "";
+  return (
+    `${actionLabel} requires the Computer Use REPL Bridge extension (zero-prompt, auto-paired) or CDP. ` +
+    `Offer to open the install page in the user's external Chromium browser via cua.openExtensionStore() ` +
+    `(call after user agrees), or show this plain URL in a copyable code block for Chrome/Edge/Brave ` +
+    `(do not click inside an embedded webview): ${EXTENSION_STORE_URL}${suffix}`
+  );
+}
+
+const CHROMIUM_BROWSER_ORDER = ["chrome", "edge", "brave", "arc", "whale", "vivaldi", "opera", "chromium"];
+
+const MACOS_CHROMIUM_APPS = {
+  chrome: ["Google Chrome"],
+  edge: ["Microsoft Edge"],
+  brave: ["Brave Browser"],
+  arc: ["Arc"],
+  whale: ["Whale"],
+  vivaldi: ["Vivaldi"],
+  opera: ["Opera"],
+  chromium: ["Chromium"]
+};
+
+const WINDOWS_CHROMIUM_REL_PATHS = {
+  chrome: ["Google\\Chrome\\Application\\chrome.exe"],
+  edge: ["Microsoft\\Edge\\Application\\msedge.exe"],
+  brave: ["BraveSoftware\\Brave-Browser\\Application\\brave.exe"],
+  arc: ["Arc\\Application\\Arc.exe"],
+  whale: ["Naver\\Naver Whale\\Application\\whale.exe"],
+  vivaldi: ["Vivaldi\\Application\\vivaldi.exe"],
+  opera: ["Programs\\Opera\\opera.exe", "Opera\\opera.exe"],
+  chromium: ["Chromium\\Application\\chrome.exe"]
+};
+
+const LINUX_CHROMIUM_BINS = {
+  chrome: ["google-chrome", "google-chrome-stable"],
+  edge: ["microsoft-edge", "microsoft-edge-stable"],
+  brave: ["brave-browser"],
+  vivaldi: ["vivaldi"],
+  opera: ["opera"],
+  chromium: ["chromium", "chromium-browser"]
+};
+
+export function detectExternalChromium({ browser = null, runningApps = [], platform = process.platform, existsSync = fs.existsSync, env = process.env } = {}) {
+  const preferred = browser ? normalizeBrowserName(browser) : null;
+  const wantOrder = [];
+  if (preferred && CHROMIUM_BROWSER_ORDER.includes(preferred)) {
+    wantOrder.push(preferred);
+  }
+  // Prefer an already-running Chromium browser before falling through install order
+  const runningNames = new Set(
+    (runningApps || [])
+      .map((a) => String(a?.name || "").trim().toLowerCase())
+      .filter(Boolean)
+  );
+  const runningBundles = new Set(
+    (runningApps || [])
+      .map((a) => String(a?.bundleId || "").trim().toLowerCase())
+      .filter(Boolean)
+  );
+  for (const key of CHROMIUM_BROWSER_ORDER) {
+    if (wantOrder.includes(key)) continue;
+    const appLabel = (BROWSER_APP_NAMES[key] || key).toLowerCase();
+    const isRunning =
+      runningNames.has(appLabel) ||
+      runningNames.has(key) ||
+      [...runningNames].some((n) => n.includes(appLabel)) ||
+      [...runningBundles].some((b) => b.includes(key));
+    if (isRunning) wantOrder.push(key);
+  }
+  for (const key of CHROMIUM_BROWSER_ORDER) {
+    if (!wantOrder.includes(key)) wantOrder.push(key);
+  }
+
+  if (platform === "darwin") {
+    const home = env.HOME || os.homedir();
+    const dirs = ["/Applications", path.join(home, "Applications")];
+    for (const key of wantOrder) {
+      for (const appName of MACOS_CHROMIUM_APPS[key] || []) {
+        for (const dir of dirs) {
+          const full = path.join(dir, `${appName}.app`);
+          if (existsSync(full)) {
+            return { browser: key, appName, appPath: full, fallbackDefault: false };
+          }
+        }
+      }
+    }
+    return { browser: null, appName: null, appPath: null, fallbackDefault: true };
+  }
+
+  if (platform === "win32") {
+    const roots = [env.PROGRAMFILES, env["PROGRAMFILES(X86)"], env.LOCALAPPDATA].filter(Boolean);
+    for (const key of wantOrder) {
+      for (const rel of WINDOWS_CHROMIUM_REL_PATHS[key] || []) {
+        for (const root of roots) {
+          const full = path.win32.join(root, rel);
+          if (existsSync(full)) {
+            return { browser: key, appName: BROWSER_APP_NAMES[key] || key, appPath: full, fallbackDefault: false };
+          }
+        }
+      }
+    }
+    return { browser: null, appName: null, appPath: null, fallbackDefault: true };
+  }
+
+  const pathDirs = String(env.PATH || "").split(":").filter(Boolean);
+  for (const key of wantOrder) {
+    for (const bin of LINUX_CHROMIUM_BINS[key] || []) {
+      for (const dir of pathDirs) {
+        const full = path.join(dir, bin);
+        if (existsSync(full)) {
+          return { browser: key, appName: BROWSER_APP_NAMES[key] || key, appPath: full, fallbackDefault: false };
+        }
+      }
+    }
+  }
+  return { browser: null, appName: null, appPath: null, fallbackDefault: true };
+}
+
+export async function openExtensionStoreInExternalBrowser(opts = {}) {
+  const targetUrl = String(opts.url || EXTENSION_STORE_URL).trim();
+  if (!/^https:\/\/[a-z0-9.-]+(?:\/[a-z0-9._~:/?#@+,=-]*)?$/i.test(targetUrl)) {
+    throw new Error(`Invalid extension store URL: ${targetUrl}`);
+  }
+  const parsedUrl = new URL(targetUrl);
+  if (parsedUrl.protocol !== "https:") {
+    throw new Error(`Extension store URL must use https: ${targetUrl}`);
+  }
+  const activate = opts.activate !== false;
+  const preferred = opts.browser ? normalizeBrowserName(opts.browser) : null;
+  const note =
+    preferred === "safari"
+      ? "Safari does not support Chrome Web Store extensions; opening in an external Chromium browser instead."
+      : null;
+  const detected = detectExternalChromium({ browser: preferred, runningApps: opts.runningApps || [] });
+
+  if (opts.dryRun) {
+    return { ok: true, dryRun: true, url: targetUrl, activate, ...detected, ...(note ? { note } : {}) };
+  }
+
+  if (IS_MACOS) {
+    const args = [];
+    if (!activate) args.push("-g");
+    if (detected.appPath) {
+      args.push("-a", detected.appPath);
+    }
+    args.push(targetUrl);
+    await execFileAsync("open", args, { timeout: 10000 });
+  } else if (IS_WINDOWS) {
+    if (detected.appPath) {
+      const child = spawn(detected.appPath, [targetUrl], {
+        detached: true,
+        stdio: "ignore",
+        windowsHide: !activate
+      });
+      child.unref();
+    } else {
+      await execFileAsync("cmd.exe", ["/d", "/c", "start", "", targetUrl], { timeout: 10000, windowsHide: true });
+    }
+  } else {
+    const cmd = detected.appPath || "xdg-open";
+    const child = spawn(cmd, [targetUrl], { detached: true, stdio: "ignore" });
+    child.unref();
+  }
+
+  return {
+    ok: true,
+    url: targetUrl,
+    activate,
+    browser: detected.browser || "default",
+    appName: detected.appName || "OS default browser",
+    appPath: detected.appPath,
+    fallbackDefault: detected.fallbackDefault,
+    officialExtensionId: OFFICIAL_EXTENSION_ID,
+    ...(note ? { note } : {})
+  };
+}
 
 const execFileAsync = promisify(execFile);
 const IS_WINDOWS = process.platform === "win32";
@@ -1002,9 +1184,7 @@ export class TabHandle {
       return res?.result?.value;
     }
     if (IS_WINDOWS || this.backend === "window") {
-      throw new Error(
-        `DOM JavaScript evaluation on Windows requires browser CDP (enable chrome://inspect/#remote-debugging or launch ${this.browser} with --remote-debugging-port=9222).`
-      );
+      throw new Error(extensionInstallHint("DOM JavaScript evaluation on Windows"));
     }
     const appName = appNameForBrowser(this.browser);
     const esc = escapeAppleScriptString(expression);
@@ -1048,7 +1228,7 @@ export class TabHandle {
   async move(x, y) {
     this._runtime._checkCancel();
     if (!this._hasCdp()) {
-      throw new Error("tab.move() requires CDP (enable chrome://inspect/#remote-debugging or --remote-debugging-port=9222).");
+      throw new Error(extensionInstallHint("tab.move()"));
     }
     await this._cdp("Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
     return { ok: true, x, y, method: "cdp-background" };
@@ -1064,7 +1244,10 @@ export class TabHandle {
         return { ok: true, selector: target, method: "applescript-dom" };
       }
       throw new Error(
-        `Zero-focus tab.click() requires CDP (enable chrome://inspect/#remote-debugging or --remote-debugging-port=9222; on macOS, CSS selector clicks also work after enabling Chrome's 'Allow JavaScript from Apple Events').`
+        extensionInstallHint(
+          "Zero-focus tab.click()",
+          "(On macOS, CSS selector clicks also work after enabling Chrome's 'Allow JavaScript from Apple Events'.)"
+        )
       );
     }
 
@@ -1119,7 +1302,7 @@ export class TabHandle {
         await this.eval(`window.scrollBy(${Number(dx) || 0}, ${Number(dy) || 0}); true;`);
         return { ok: true, dx, dy, method: "applescript-dom" };
       }
-      throw new Error("tab.scroll() requires CDP.");
+      throw new Error(extensionInstallHint("tab.scroll()"));
     }
     const x = typeof opts.x === "number" ? opts.x : 400;
     const y = typeof opts.y === "number" ? opts.y : 300;
@@ -1136,7 +1319,7 @@ export class TabHandle {
   async press(key, opts = {}) {
     this._runtime._checkCancel();
     if (!this._hasCdp()) {
-      throw new Error("tab.press() requires CDP.");
+      throw new Error(extensionInstallHint("tab.press()"));
     }
     await this._ensureFocusEmulation();
     const info = resolveCdpKey(key);
@@ -1193,7 +1376,12 @@ export class TabHandle {
         if (!ok) throw new Error(`No element matched CSS selector: ${opts.selector}`);
         return { ok: true, length: str.length, method: "applescript-dom" };
       }
-      throw new Error("Zero-focus tab.type() requires CDP (uses Input.insertText without touching clipboard or window focus).");
+      throw new Error(
+        extensionInstallHint(
+          "Zero-focus tab.type()",
+          "(Uses Input.insertText without touching clipboard or window focus.)"
+        )
+      );
     }
 
     await this._ensureFocusEmulation();

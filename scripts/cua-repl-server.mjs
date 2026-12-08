@@ -22965,7 +22965,7 @@ All variables declared with \`let\` / \`const\` / \`var\` persist across \`js\` 
 - \`await cua.open(urlOrPath, { activate: false })\`, \`await cua.launchApp(name, { activate: false })\`, \`await cua.quitApp(name)\`
 - \`cua.getMode()\` / \`cua.setMode({ background: "strict" | "auto" | "foreground", allowForeground: true | false, restoreFocus: true, restoreCursor: true })\` \u2014 Default mode is **strict background**. When \`allowForeground: false\` (via \`CUA_REPL_ALLOW_FOREGROUND=0\`), all window-raising calls fail with \`ERR_FOREGROUND_BLOCKED\`.
 - \`await cua.withForeground(async () => { ... }, { restoreFocus: true, restoreCursor: true })\` \u2014 Run a **brief** foreground fallback for a single OS-gated step (never wrap multi-file loops or long \`waitFor\`/\`sleep\`) and restore the user's previous active window immediately afterward. Inside \`withForeground\`, element \`click()\`/\`setValue()\` still prefer direct ${TREE_TECH} actions (0px mouse movement) unless \`{ ax: false }\` or \`{ foreground: true }\` is passed on the action itself, and \`restoreCursor\` only warps back when actual HID mouse movement occurred (blocked when \`allowForeground: false\`).
-- \`cua.getExtensionStatus()\` / \`cua.registerExtensionId(id)\` / \`await cua.detachBrowserTabs()\` \u2014 Inspect the localhost Chromium extension bridge & native messaging auto-pair status, allowlist an unpacked dev extension ID, or detach all active debugger sessions.
+- \`cua.getExtensionStatus()\` / \`await cua.openExtensionStore({ browser, activate: true })\` / \`cua.registerExtensionId(id)\` / \`await cua.detachBrowserTabs()\` \u2014 Inspect the localhost Chromium extension bridge & native messaging auto-pair status (includes \`installUrl\`), open the Chrome Web Store install page in the user's **external desktop Chromium browser** (call only after user approval), allowlist an unpacked dev extension ID, or detach all active debugger sessions.
 - \`cua.resetBrowserCdp()\` \u2014 Clear DevToolsActivePort cooldown to retry connecting persistent browser CDP.
 - \`await cua.sleep(ms)\` \u2014 Cancel-aware sleep (aborts immediately if user presses Esc).
 - \`await cua.requestTakeover(reason)\` \u2014 Pause & hand control back to the user (for login, 2FA, CAPTCHA, or sensitive approval).
@@ -23017,6 +23017,7 @@ Use the \`cua\` browser surface when coordinating native ${OS_LABEL} apps and br
 
 ## Browser Handle (\`browser\`)
 - **Backend priority**: 1) **Computer Use REPL Bridge extension** (\`"extension"\`, **preferred** \u2014 zero prompt, preserves existing logins, \`nativeMessaging\` auto-pairing, auto tab grouping into \`CUA\`, automatic focus emulation), 2) legacy HTTP CDP (\`--remote-debugging-port=9222/9223\`), 3) \`DevToolsActivePort\` (\`chrome://inspect/#remote-debugging\`, disabled when \`CUA_REPL_CDP_ACTIVE_PORT=0\`), 4) macOS AppleScript / Windows window fallback. Do **not** switch to external \`chrome-devtools-mcp\` or attach directly to \`9222\`/\`DevToolsActivePort\`, which triggers Chrome's repeated "Allow remote debugging?" permission dialog.
+- **If the extension is not connected (Chromium)**: Once per session, suggest installing **Computer Use REPL Bridge** (\`https://chromewebstore.google.com/detail/computer-use-repl-bridge/lfgcjpbmjdmgaopajdlhkhfbhgkihdfk\`). Warn that clicking links inside chat may open an embedded webview where extensions cannot install (and **never** open it in the built-in browser subagent). Instead: (a) offer to launch the user's **external** Chrome/Edge/Brave directly via \`await cua.openExtensionStore()\` (call only after they agree), and (b) include the plain URL in a copyable code block. Once installed, verify auto-pairing via \`cua.getExtensionStatus()\`. If the user declines, continue using the available fallback without blocking.
 - \`await browser.listTabs({ backend, forceRetry })\` \u2014 List open tabs (id, title, url, backend, groupId).
 - \`await browser.createTab(url, { activate: false, background: true, group: true })\` \u2014 Open a new background tab (auto-grouped into \`CUA\` when using the extension) without raising the browser window or switching the user's active tab.
 - \`await browser.getTab({ url } | tabId, { backend, forceRetry })\` \u2014 Attach to a tab.
@@ -23058,9 +23059,9 @@ import path2 from "node:path";
 import { execFileSync } from "node:child_process";
 var NATIVE_HOST_NAME = "com.undermilli.computer_use_repl";
 var NATIVE_HOST_DESCRIPTION = "Computer Use REPL Bridge local pairing host";
-var OFFICIAL_EXTENSION_IDS = [
-  "lfgcjpbmjdmgaopajdlhkhfbhgkihdfk"
-];
+var OFFICIAL_EXTENSION_ID = "lfgcjpbmjdmgaopajdlhkhfbhgkihdfk";
+var OFFICIAL_EXTENSION_IDS = [OFFICIAL_EXTENSION_ID];
+var EXTENSION_STORE_URL = `https://chromewebstore.google.com/detail/computer-use-repl-bridge/${OFFICIAL_EXTENSION_ID}`;
 var EXTENSION_ID_RE = /^[a-p]{32}$/;
 var BRIDGE_CONFIG_PATH = path2.join(STATE_DIR, "extension-config.json");
 var ALLOWED_IDS_PATH = path2.join(STATE_DIR, "extension-allowed-ids.json");
@@ -23445,7 +23446,7 @@ function registerAllowedExtensionId(rawId, { port = 19222, version: version3 = "
 }
 
 // extension-bridge.mjs
-var BRIDGE_VERSION = "1.1.9";
+var BRIDGE_VERSION = "1.1.10";
 var WS_MAGIC = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 var MAX_FRAME_BYTES = 32 * 1024 * 1024;
 var DEFAULT_PORT = 19222;
@@ -23702,7 +23703,11 @@ var ExtensionClient = class {
   }
   sendRpc(method, params = {}, timeoutMs = 2e4) {
     if (!this.authenticated || this._closed) {
-      return Promise.reject(new Error("Browser extension bridge is not connected."));
+      return Promise.reject(
+        new Error(
+          `Browser extension bridge is not connected. Install Computer Use REPL Bridge in an external Chromium browser (call cua.openExtensionStore() after user confirmation, or copy URL): ${EXTENSION_STORE_URL}`
+        )
+      );
     }
     const id = this._nextRpcId++;
     return new Promise((resolve, reject) => {
@@ -23843,6 +23848,8 @@ function getExtensionBridgeStatus() {
     enabled: _configuredPort > 0,
     listening: Boolean(_listeningPort),
     port: _listeningPort || _configuredPort,
+    officialExtensionId: OFFICIAL_EXTENSION_ID,
+    installUrl: EXTENSION_STORE_URL,
     tokenFile: EXTENSION_TOKEN_PATH,
     nativeHost: getNativeMessagingStatus(),
     nativeHostName: NATIVE_HOST_NAME,
@@ -23858,6 +23865,154 @@ function getExtensionBridgeStatus() {
 }
 
 // browser-bridge.mjs
+function extensionInstallHint(actionLabel, extra = "") {
+  const suffix = extra ? ` ${extra}` : "";
+  return `${actionLabel} requires the Computer Use REPL Bridge extension (zero-prompt, auto-paired) or CDP. Offer to open the install page in the user's external Chromium browser via cua.openExtensionStore() (call after user agrees), or show this plain URL in a copyable code block for Chrome/Edge/Brave (do not click inside an embedded webview): ${EXTENSION_STORE_URL}${suffix}`;
+}
+var CHROMIUM_BROWSER_ORDER = ["chrome", "edge", "brave", "arc", "whale", "vivaldi", "opera", "chromium"];
+var MACOS_CHROMIUM_APPS = {
+  chrome: ["Google Chrome"],
+  edge: ["Microsoft Edge"],
+  brave: ["Brave Browser"],
+  arc: ["Arc"],
+  whale: ["Whale"],
+  vivaldi: ["Vivaldi"],
+  opera: ["Opera"],
+  chromium: ["Chromium"]
+};
+var WINDOWS_CHROMIUM_REL_PATHS = {
+  chrome: ["Google\\Chrome\\Application\\chrome.exe"],
+  edge: ["Microsoft\\Edge\\Application\\msedge.exe"],
+  brave: ["BraveSoftware\\Brave-Browser\\Application\\brave.exe"],
+  arc: ["Arc\\Application\\Arc.exe"],
+  whale: ["Naver\\Naver Whale\\Application\\whale.exe"],
+  vivaldi: ["Vivaldi\\Application\\vivaldi.exe"],
+  opera: ["Programs\\Opera\\opera.exe", "Opera\\opera.exe"],
+  chromium: ["Chromium\\Application\\chrome.exe"]
+};
+var LINUX_CHROMIUM_BINS = {
+  chrome: ["google-chrome", "google-chrome-stable"],
+  edge: ["microsoft-edge", "microsoft-edge-stable"],
+  brave: ["brave-browser"],
+  vivaldi: ["vivaldi"],
+  opera: ["opera"],
+  chromium: ["chromium", "chromium-browser"]
+};
+function detectExternalChromium({ browser = null, runningApps = [], platform = process.platform, existsSync = fs4.existsSync, env = process.env } = {}) {
+  const preferred = browser ? normalizeBrowserName(browser) : null;
+  const wantOrder = [];
+  if (preferred && CHROMIUM_BROWSER_ORDER.includes(preferred)) {
+    wantOrder.push(preferred);
+  }
+  const runningNames = new Set(
+    (runningApps || []).map((a) => String(a?.name || "").trim().toLowerCase()).filter(Boolean)
+  );
+  const runningBundles = new Set(
+    (runningApps || []).map((a) => String(a?.bundleId || "").trim().toLowerCase()).filter(Boolean)
+  );
+  for (const key of CHROMIUM_BROWSER_ORDER) {
+    if (wantOrder.includes(key)) continue;
+    const appLabel = (BROWSER_APP_NAMES[key] || key).toLowerCase();
+    const isRunning = runningNames.has(appLabel) || runningNames.has(key) || [...runningNames].some((n) => n.includes(appLabel)) || [...runningBundles].some((b) => b.includes(key));
+    if (isRunning) wantOrder.push(key);
+  }
+  for (const key of CHROMIUM_BROWSER_ORDER) {
+    if (!wantOrder.includes(key)) wantOrder.push(key);
+  }
+  if (platform === "darwin") {
+    const home = env.HOME || os3.homedir();
+    const dirs = ["/Applications", path4.join(home, "Applications")];
+    for (const key of wantOrder) {
+      for (const appName of MACOS_CHROMIUM_APPS[key] || []) {
+        for (const dir of dirs) {
+          const full = path4.join(dir, `${appName}.app`);
+          if (existsSync(full)) {
+            return { browser: key, appName, appPath: full, fallbackDefault: false };
+          }
+        }
+      }
+    }
+    return { browser: null, appName: null, appPath: null, fallbackDefault: true };
+  }
+  if (platform === "win32") {
+    const roots = [env.PROGRAMFILES, env["PROGRAMFILES(X86)"], env.LOCALAPPDATA].filter(Boolean);
+    for (const key of wantOrder) {
+      for (const rel of WINDOWS_CHROMIUM_REL_PATHS[key] || []) {
+        for (const root of roots) {
+          const full = path4.win32.join(root, rel);
+          if (existsSync(full)) {
+            return { browser: key, appName: BROWSER_APP_NAMES[key] || key, appPath: full, fallbackDefault: false };
+          }
+        }
+      }
+    }
+    return { browser: null, appName: null, appPath: null, fallbackDefault: true };
+  }
+  const pathDirs = String(env.PATH || "").split(":").filter(Boolean);
+  for (const key of wantOrder) {
+    for (const bin of LINUX_CHROMIUM_BINS[key] || []) {
+      for (const dir of pathDirs) {
+        const full = path4.join(dir, bin);
+        if (existsSync(full)) {
+          return { browser: key, appName: BROWSER_APP_NAMES[key] || key, appPath: full, fallbackDefault: false };
+        }
+      }
+    }
+  }
+  return { browser: null, appName: null, appPath: null, fallbackDefault: true };
+}
+async function openExtensionStoreInExternalBrowser(opts = {}) {
+  const targetUrl = String(opts.url || EXTENSION_STORE_URL).trim();
+  if (!/^https:\/\/[a-z0-9.-]+(?:\/[a-z0-9._~:/?#@+,=-]*)?$/i.test(targetUrl)) {
+    throw new Error(`Invalid extension store URL: ${targetUrl}`);
+  }
+  const parsedUrl = new URL(targetUrl);
+  if (parsedUrl.protocol !== "https:") {
+    throw new Error(`Extension store URL must use https: ${targetUrl}`);
+  }
+  const activate = opts.activate !== false;
+  const preferred = opts.browser ? normalizeBrowserName(opts.browser) : null;
+  const note = preferred === "safari" ? "Safari does not support Chrome Web Store extensions; opening in an external Chromium browser instead." : null;
+  const detected = detectExternalChromium({ browser: preferred, runningApps: opts.runningApps || [] });
+  if (opts.dryRun) {
+    return { ok: true, dryRun: true, url: targetUrl, activate, ...detected, ...note ? { note } : {} };
+  }
+  if (IS_MACOS2) {
+    const args = [];
+    if (!activate) args.push("-g");
+    if (detected.appPath) {
+      args.push("-a", detected.appPath);
+    }
+    args.push(targetUrl);
+    await execFileAsync("open", args, { timeout: 1e4 });
+  } else if (IS_WINDOWS3) {
+    if (detected.appPath) {
+      const child = spawn2(detected.appPath, [targetUrl], {
+        detached: true,
+        stdio: "ignore",
+        windowsHide: !activate
+      });
+      child.unref();
+    } else {
+      await execFileAsync("cmd.exe", ["/d", "/c", "start", "", targetUrl], { timeout: 1e4, windowsHide: true });
+    }
+  } else {
+    const cmd = detected.appPath || "xdg-open";
+    const child = spawn2(cmd, [targetUrl], { detached: true, stdio: "ignore" });
+    child.unref();
+  }
+  return {
+    ok: true,
+    url: targetUrl,
+    activate,
+    browser: detected.browser || "default",
+    appName: detected.appName || "OS default browser",
+    appPath: detected.appPath,
+    fallbackDefault: detected.fallbackDefault,
+    officialExtensionId: OFFICIAL_EXTENSION_ID,
+    ...note ? { note } : {}
+  };
+}
 var execFileAsync = promisify(execFile);
 var IS_WINDOWS3 = process.platform === "win32";
 var IS_MACOS2 = process.platform === "darwin";
@@ -24752,9 +24907,7 @@ var TabHandle = class {
       return res?.result?.value;
     }
     if (IS_WINDOWS3 || this.backend === "window") {
-      throw new Error(
-        `DOM JavaScript evaluation on Windows requires browser CDP (enable chrome://inspect/#remote-debugging or launch ${this.browser} with --remote-debugging-port=9222).`
-      );
+      throw new Error(extensionInstallHint("DOM JavaScript evaluation on Windows"));
     }
     const appName = appNameForBrowser(this.browser);
     const esc2 = escapeAppleScriptString(expression);
@@ -24792,7 +24945,7 @@ var TabHandle = class {
   async move(x, y) {
     this._runtime._checkCancel();
     if (!this._hasCdp()) {
-      throw new Error("tab.move() requires CDP (enable chrome://inspect/#remote-debugging or --remote-debugging-port=9222).");
+      throw new Error(extensionInstallHint("tab.move()"));
     }
     await this._cdp("Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
     return { ok: true, x, y, method: "cdp-background" };
@@ -24807,7 +24960,10 @@ var TabHandle = class {
         return { ok: true, selector: target, method: "applescript-dom" };
       }
       throw new Error(
-        `Zero-focus tab.click() requires CDP (enable chrome://inspect/#remote-debugging or --remote-debugging-port=9222; on macOS, CSS selector clicks also work after enabling Chrome's 'Allow JavaScript from Apple Events').`
+        extensionInstallHint(
+          "Zero-focus tab.click()",
+          "(On macOS, CSS selector clicks also work after enabling Chrome's 'Allow JavaScript from Apple Events'.)"
+        )
       );
     }
     await this._ensureFocusEmulation();
@@ -24857,7 +25013,7 @@ var TabHandle = class {
         await this.eval(`window.scrollBy(${Number(dx) || 0}, ${Number(dy) || 0}); true;`);
         return { ok: true, dx, dy, method: "applescript-dom" };
       }
-      throw new Error("tab.scroll() requires CDP.");
+      throw new Error(extensionInstallHint("tab.scroll()"));
     }
     const x = typeof opts.x === "number" ? opts.x : 400;
     const y = typeof opts.y === "number" ? opts.y : 300;
@@ -24873,7 +25029,7 @@ var TabHandle = class {
   async press(key, opts = {}) {
     this._runtime._checkCancel();
     if (!this._hasCdp()) {
-      throw new Error("tab.press() requires CDP.");
+      throw new Error(extensionInstallHint("tab.press()"));
     }
     await this._ensureFocusEmulation();
     const info = resolveCdpKey(key);
@@ -24928,7 +25084,12 @@ var TabHandle = class {
         if (!ok) throw new Error(`No element matched CSS selector: ${opts.selector}`);
         return { ok: true, length: str.length, method: "applescript-dom" };
       }
-      throw new Error("Zero-focus tab.type() requires CDP (uses Input.insertText without touching clipboard or window focus).");
+      throw new Error(
+        extensionInstallHint(
+          "Zero-focus tab.type()",
+          "(Uses Input.insertText without touching clipboard or window focus.)"
+        )
+      );
     }
     await this._ensureFocusEmulation();
     if (opts.selector) {
@@ -26342,7 +26503,7 @@ var AppHandle = class {
 var CuaRuntime = class {
   constructor(outputSink) {
     this._sink = outputSink;
-    this._docsShown = { state: false, app: false, browser: false };
+    this._docsShown = { state: false, app: false, browser: false, extInstallHint: false };
     this._appsByPid = /* @__PURE__ */ new Map();
     this._mode = defaultRuntimeMode();
     this._restoreDepth = 0;
@@ -26441,6 +26602,47 @@ var CuaRuntime = class {
   }
   async detachBrowserTabs() {
     return detachAllExtensionTabs();
+  }
+  async openExtensionStore(opts = {}) {
+    this._checkCancel();
+    const activate = opts.activate !== false;
+    if (activate) {
+      this._assertForegroundAllowed("cua.openExtensionStore()");
+    }
+    const runningApps = Array.isArray(opts.runningApps) ? opts.runningApps : await this._listAppsRaw().catch(() => []);
+    const res = await openExtensionStoreInExternalBrowser({
+      browser: opts.browser,
+      activate,
+      url: opts.url,
+      runningApps,
+      dryRun: Boolean(opts.dryRun)
+    });
+    appendHistory({
+      action: "openExtensionStore",
+      browser: res.browser,
+      activate,
+      ...res.dryRun ? { dryRun: true } : {},
+      ok: Boolean(res.ok)
+    });
+    return { ...res, officialExtensionId: OFFICIAL_EXTENSION_ID };
+  }
+  _maybeBuildExtensionInstallHint(browserName, backend) {
+    if (browserName === "safari" || backend === "extension" || this._docsShown.extInstallHint) {
+      return null;
+    }
+    const extStatus = getExtensionBridgeStatus();
+    if (!extStatus.enabled || extStatus.connectedBrowsers.length > 0) {
+      return null;
+    }
+    this._docsShown.extInstallHint = true;
+    return [
+      "",
+      `Tip (shown once): Computer Use REPL Bridge extension is not connected (using fallback '${backend}').`,
+      `Offer once to install it in the user's EXTERNAL desktop Chromium browser (clicking links in chat may open an embedded webview where extensions cannot install; never open the store URL in the built-in browser subagent):`,
+      `- Offer to open it directly in Chrome/Edge/Brave via: await cua.openExtensionStore() (call only after the user agrees).`,
+      `- Also provide this plain URL in a copyable code block: ${EXTENSION_STORE_URL}`,
+      `- After install, it auto-pairs with zero token copy-paste. If the user declines, continue with the current fallback.`
+    ].join("\n");
   }
   _markPhysicalCursorMoved() {
     if (this._restoreDepth > 0) {
@@ -26587,7 +26789,7 @@ var CuaRuntime = class {
     } else if (extStatus.enabled && extStatus.listening) {
       lines.push(
         "",
-        `Extension Bridge: listening on 127.0.0.1:${extStatus.port} (no browser extension connected yet; token file: ${extStatus.tokenFile}).`
+        `Extension Bridge: listening on 127.0.0.1:${extStatus.port} (no browser extension connected yet). For zero-prompt auto-paired Chromium control, suggest installing Computer Use REPL Bridge in an external Chromium browser \u2014 offer await cua.openExtensionStore() after user confirmation or show ${EXTENSION_STORE_URL} in a plain copyable code block (token file: ${extStatus.tokenFile}).`
       );
     }
     const pendingPorts = activePorts.filter(
@@ -26758,6 +26960,10 @@ var CuaRuntime = class {
     for (const t of tabs.slice(0, 20)) {
       out.push(`- [${t.backend}] id=${t.id} "${t.title}" (${t.url})`);
     }
+    const extConnected = tabs.some((t) => t.backend === "extension");
+    const fallbackBackend = extConnected ? "extension" : tabs.find((t) => t.backend)?.backend || "none";
+    const hint = this._maybeBuildExtensionInstallHint(name, fallbackBackend);
+    if (hint) out.push(hint);
     if (!tabOpts.quiet) this._writeInternal(out.join("\n"));
     return handle;
   }
@@ -26770,6 +26976,8 @@ var CuaRuntime = class {
       out.push(DOC_BROWSER, "", "---");
     }
     out.push(`Selected tab [${tab.browser}/${tab.backend}] id=${tab.id} "${tab.title}" (${tab.url})`);
+    const hint = this._maybeBuildExtensionInstallHint(tab.browser, tab.backend);
+    if (hint) out.push(hint);
     if (!opts.quiet) this._writeInternal(out.join("\n"));
     return tab;
   }
@@ -26782,6 +26990,8 @@ var CuaRuntime = class {
       out.push(DOC_BROWSER, "", "---");
     }
     out.push(`Created tab [${tab.browser}/${tab.backend}] id=${tab.id} (${tab.url})`);
+    const hint = this._maybeBuildExtensionInstallHint(tab.browser, tab.backend);
+    if (hint) out.push(hint);
     if (!opts.quiet) this._writeInternal(out.join("\n"));
     return tab;
   }
@@ -27073,7 +27283,7 @@ Use \`nodeRepl.write(value)\` to emit extra text and \`await nodeRepl.emitImage(
 If context was compacted mid-task, call \`await cua.rewriteDocumentation()\`.
 For required manual user steps (login, 2FA, CAPTCHA, payment), call \`await cua.requestTakeover(reason)\` and wait for the user.`;
 var server = new Server(
-  { name: "computer-use-repl", version: "1.1.9" },
+  { name: "computer-use-repl", version: "1.1.10" },
   { capabilities: { tools: {} } }
 );
 startExtensionBridge();
