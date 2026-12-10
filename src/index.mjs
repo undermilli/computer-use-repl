@@ -314,12 +314,13 @@ On the first invocation of \`js\`, or after \`js_reset\`, execute exactly one en
   \`let tab = await cua.createBrowserTab("chrome", url);\`
 
 All \`let\`/\`const\`/\`var\` bindings persist across \`js\` calls until \`js_reset\`.
+Sandbox: \`require\`, \`fs\`, \`process\`, and dynamic \`import()\` are unavailable inside \`js\` (use host file/shell tools for local file I/O and pass file paths to \`tab.setInputFiles()\` or \`nodeRepl.emitImage()\`).
 Use \`nodeRepl.write(value)\` to emit extra text and \`await nodeRepl.emitImage(img)\` to attach images.
 If context was compacted mid-task, call \`await cua.rewriteDocumentation()\`.
 For required manual user steps (login, 2FA, CAPTCHA, payment), call \`await cua.requestTakeover(reason)\` and wait for the user.`;
 
 const server = new Server(
-  { name: "computer-use-repl", version: "1.1.10" },
+  { name: "computer-use-repl", version: "1.1.11" },
   { capabilities: { tools: {} } }
 );
 

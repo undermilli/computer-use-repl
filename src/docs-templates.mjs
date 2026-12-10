@@ -15,6 +15,7 @@ export const DOC_STATE = `
 
 You are running inside the persistent \`computer-use-repl\` JavaScript runtime (\`cua\` and \`nodeRepl\` are pre-initialized).
 All variables declared with \`let\` / \`const\` / \`var\` persist across \`js\` calls until \`js_reset\`.
+**VM Sandbox**: Only \`cua\`, \`nodeRepl\`, \`console\`, \`fetch\`, \`Buffer\`, \`URL\`, \`URLSearchParams\`, \`TextEncoder\`, \`TextDecoder\`, and timers are exposed — \`require\`, \`fs\`, \`process\`, and dynamic \`import()\` are intentionally unavailable. Use your host's file/shell tools for local file I/O and pass absolute file paths into \`tab.setInputFiles()\` or \`nodeRepl.emitImage()\`.
 
 ## Core Entry Points
 - \`await cua.getState({ includeBrowsers = true })\` — List running ${OS_LABEL} apps, windows, displays, mouse position, and open browser tabs.
@@ -49,12 +50,12 @@ export const DOC_APP = `
 All actions run in **strict background mode by default** (direct ${TREE_TECH} actions first, then \`${BG_INPUT_TECH}\`, with automatic focus-restore guards if an app self-activates during AX/menu/launch/open/save dialogs) so windows are **not** raised and the user's physical mouse cursor/focus are **not** stolen. For multi-window apps, prefer \`await app.selectWindow({ windowTitle })\` or \`await app.menu(path, { windowTitle })\` instead of \`app.focus()\`. Only escalate with \`{ foreground: true }\` (or a **brief** \`cua.withForeground(...)\` for one OS-gated step — never wrap multi-file loops or \`waitFor\`/\`sleep\`) when an app genuinely ignores background input; previous active focus is restored automatically, and cursor position is restored only if HID mouse input actually moved it.
 
 ## Inspection & Querying
-- \`await app.snapshot({ windowIndex, windowTitle, windowId, maxDepth: 12, maxElements: 450, interactiveOnly: false })\` — Capture fresh ${TREE_TECH} tree with \`@e1\`, \`@e2\`... refs.
-- \`app.find(query)\` / \`app.findAll(query)\` — Filter cached snapshot elements by string, RegExp, or object \`{ role, title, text, description, identifier, interactive, enabled }\`. Returns \`ElementHandle\`.
+- \`await app.snapshot({ windowIndex, windowTitle, windowId, sheetOnly: false, maxDepth: 12, maxElements: 450, interactiveOnly: false })\` — Capture fresh ${TREE_TECH} tree with \`@e1\`, \`@e2\`... refs. On macOS, passing a sheet's \`windowId\` or \`sheetOnly: true\` isolates the attached \`AXSheet\` (e.g. Open/Save panels) so the parent window does not exhaust \`maxElements\`.
+- \`app.find(query)\` / \`app.findAll(query)\` — Filter cached snapshot elements by string, RegExp, or object \`{ role, title, text, description, identifier, interactive, enabled }\`. Returns \`ElementHandle\` (safe to \`JSON.stringify()\`).
 - \`app.element("@e12")\` — Get an \`ElementHandle\` by ref.
 - \`await app.windows()\` — List app windows (id, title, bounds, minimized).
 - \`await app.screenshot({ windowId, crop, maxDimension: 1600, annotate: false | true | "actionable" | "all", emit: true })\` — Background-capable window capture via ${CAPTURE_TECH} (\`annotate: true\` / \`"actionable"\` draws clean Set-of-Mark boxes only on clickable/input controls; \`"all"\` includes text/containers).
-- \`await app.ocr({ windowId, languages: ["ko-KR", "en-US"] })\` — Run ${OCR_TECH} on the app window and get text + logical bounding boxes (ideal for canvas/custom UIs).
+- \`await app.ocr({ windowId, crop, maxDimension: 1800, level: "accurate" | "fast", fast: false, languageCorrection, timeoutMs: 45000, languages: ["ko-KR", "en-US"] })\` — Run ${OCR_TECH} on the app window and get text + logical bounding boxes (use \`crop\` on large windows; \`level: "fast"\` is ultra-fast ~0.2s for Latin/English text, while Korean/CJK requires default \`"accurate"\`).
 - \`await app.waitFor(query, { timeoutMs: 10000, intervalMs: 400 })\` — Poll snapshots until an element matches.
 
 ## Actions (Strict background by default: ${TREE_TECH} → \`${BG_INPUT_TECH}\`; explicit \`{ foreground: true }\` fallback)
@@ -95,6 +96,7 @@ Use the \`cua\` browser surface when coordinating native ${OS_LABEL} apps and br
 - \`await tab.click(cssSelectorOrViewportXY, { button, count, modifiers })\` — Zero-focus click via CDP \`Input.dispatchMouseEvent\` (works on **cross-origin iframes** without raising the window or moving the mouse cursor!).
 - \`await tab.doubleClick(target, opts)\` / \`await tab.rightClick(target, opts)\` / \`await tab.move(x, y)\`
 - \`await tab.type(text, { selector, clear: false, submit: false, newlineShift: false })\` — Zero-focus Unicode typing via CDP \`Input.insertText\` (**never touches OS clipboard** or window focus).
+- \`await tab.setInputFiles(selector, filePathOrArray, { index: 0, maxBytes: 262144000 })\` — **Preferred for browser file uploads**: attaches local files directly to \`<input type="file">\` (including open/closed shadow DOM & iframes) in background with zero OS file picker dialogs (uses streamed \`DataTransfer\` + \`File\` over the extension bridge, or \`DOM.setFileInputFiles\` on raw CDP). Pass \`[]\` to clear.
 - \`await tab.press(key, { modifiers, repeat })\` / \`await tab.hotkey("ctrl+a")\` — Zero-focus key event via CDP \`Input.dispatchKeyEvent\`.
 - \`await tab.scroll(dx, dy, { x, y })\` — Zero-focus scroll via CDP \`mouseWheel\`.
 - \`await tab.navigate(url)\` — Navigate to a URL in the background.

@@ -126,12 +126,85 @@ func resolveElementByPath(pid: pid_t, path: [Int]) -> AXUIElement? {
         current = topChildren[firstIdx]
     }
 
-    for idx in path.dropFirst() {
-        let children = axChildren(current)
-        guard idx >= 0 && idx < children.count else { return nil }
-        current = children[idx]
+    var segIdx = 1
+    while segIdx < path.count {
+        let idx = path[segIdx]
+        if idx == -1 {
+            // Negative sentinel -1 addresses kAXSheetsAttribute[sheetIdx] (e.g. NSOpenPanel/NSSavePanel sheets)
+            guard segIdx + 1 < path.count else { return nil }
+            let sheetIdx = path[segIdx + 1]
+            let sheets = (axCopyAttr(current, "AXSheets") as? [AXUIElement]) ?? []
+            guard sheetIdx >= 0 && sheetIdx < sheets.count else { return nil }
+            current = sheets[sheetIdx]
+            segIdx += 2
+        } else {
+            let children = axChildren(current)
+            guard idx >= 0 && idx < children.count else { return nil }
+            current = children[idx]
+            segIdx += 1
+        }
     }
     return current
+}
+
+func boundsMatchTarget(_ frame: [String: Double], _ target: CGRect) -> Bool {
+    let fx = frame["x"] ?? 0
+    let fy = frame["y"] ?? 0
+    let fw = frame["width"] ?? 0
+    let fh = frame["height"] ?? 0
+    let dx = abs(fx - Double(target.origin.x))
+    let dy = abs(fy - Double(target.origin.y))
+    let dw = abs(fw - Double(target.width))
+    let dh = abs(fh - Double(target.height))
+    if dx < 25 && dy < 25 && dw < 35 && dh < 35 { return true }
+    // Secondary IoU check handles sheet shadow/titlebar inset variations on macOS XPC panels
+    let rect = CGRect(x: fx, y: fy, width: fw, height: fh)
+    let inter = rect.intersection(target)
+    if !inter.isNull && !inter.isEmpty {
+        let interArea = Double(inter.width * inter.height)
+        let unionArea = Double(rect.width * rect.height + target.width * target.height) - interArea
+        if unionArea > 0 && (interArea / unionArea) >= 0.60 {
+            return true
+        }
+    }
+    return false
+}
+
+func collectWindowSheets(_ win: AXUIElement, windowIndex wIdx: Int) -> [(element: AXUIElement, path: [Int], frame: [String: Double]?, title: String)] {
+    var result: [(element: AXUIElement, path: [Int], frame: [String: Double]?, title: String)] = []
+    let winChildren = axChildren(win)
+    let attrSheets = (axCopyAttr(win, "AXSheets") as? [AXUIElement]) ?? []
+
+    func alreadyAdded(_ el: AXUIElement) -> Bool {
+        return result.contains { CFEqual($0.element, el) }
+    }
+
+    for (sIdx, sheet) in attrSheets.enumerated() {
+        if alreadyAdded(sheet) { continue }
+        var resolvedPath: [Int] = [wIdx, -1, sIdx]
+        if let childIdx = winChildren.firstIndex(where: { CFEqual($0, sheet) }) {
+            resolvedPath = [wIdx, childIdx]
+        }
+        result.append((
+            element: sheet,
+            path: resolvedPath,
+            frame: axFrame(sheet),
+            title: axStringAttr(sheet, kAXTitleAttribute) ?? ""
+        ))
+    }
+
+    for (cIdx, child) in winChildren.enumerated() {
+        if axStringAttr(child, kAXRoleAttribute) == "AXSheet" && !alreadyAdded(child) {
+            result.append((
+                element: child,
+                path: [wIdx, cIdx],
+                frame: axFrame(child),
+                title: axStringAttr(child, kAXTitleAttribute) ?? ""
+            ))
+        }
+    }
+
+    return result
 }
 
 let interactiveRoles: Set<String> = [
@@ -271,6 +344,7 @@ func cmdSnapshot(_ req: [String: Any]) {
     let targetWindowIndex = req["windowIndex"] as? Int
     let targetWindowTitle = req["windowTitle"] as? String
     let targetWindowId = req["windowId"] as? Int
+    let sheetOnly = (req["sheetOnly"] as? Bool) ?? false
 
     let appEl = AXUIElementCreateApplication(pid)
     enableElectronAccessibility(appEl)
@@ -292,6 +366,7 @@ func cmdSnapshot(_ req: [String: Any]) {
     let windows = (axCopyAttr(appEl, kAXWindowsAttribute) as? [AXUIElement]) ?? []
     var windowSummaries: [[String: Any]] = []
     var selectedWindowIndices: [Int] = []
+    var selectedSheetRoots: [(element: AXUIElement, path: [Int], windowIndex: Int)] = []
 
     for (idx, win) in windows.enumerated() {
         let title = axStringAttr(win, kAXTitleAttribute) ?? ""
@@ -299,32 +374,71 @@ func cmdSnapshot(_ req: [String: Any]) {
         let minimized = axBoolAttr(win, kAXMinimizedAttribute) ?? false
         let main = axBoolAttr(win, kAXMainAttribute) ?? false
         let subrole = axStringAttr(win, kAXSubroleAttribute) ?? ""
+        let sheets = collectWindowSheets(win, windowIndex: idx)
 
-        windowSummaries.append([
+        var summary: [String: Any] = [
             "index": idx,
             "title": title,
             "subrole": subrole,
             "minimized": minimized,
             "main": main,
+            "hasSheet": !sheets.isEmpty,
+            "sheetCount": sheets.count,
             "frame": jsonOrNull(frame)
-        ])
+        ]
+        if !sheets.isEmpty {
+            summary["sheets"] = sheets.map { s in
+                [
+                    "title": s.title,
+                    "path": s.path,
+                    "frame": jsonOrNull(s.frame)
+                ] as [String: Any]
+            }
+        }
+        windowSummaries.append(summary)
+
+        var matchedSheetInWin = false
+        if let tb = targetBounds {
+            for s in sheets {
+                if let sf = s.frame, boundsMatchTarget(sf, tb) {
+                    selectedSheetRoots.append((element: s.element, path: s.path, windowIndex: idx))
+                    matchedSheetInWin = true
+                }
+            }
+        }
+
+        if sheetOnly {
+            let winMatchesFilter: Bool = {
+                if let wantedIdx = targetWindowIndex { return idx == wantedIdx }
+                if let wantedTitle = targetWindowTitle, !wantedTitle.isEmpty {
+                    return title.localizedCaseInsensitiveContains(wantedTitle)
+                }
+                return true
+            }()
+            if winMatchesFilter && !matchedSheetInWin {
+                for s in sheets {
+                    selectedSheetRoots.append((element: s.element, path: s.path, windowIndex: idx))
+                }
+            }
+            continue
+        }
+
+        if matchedSheetInWin {
+            continue
+        }
 
         if let wantedIdx = targetWindowIndex {
             if idx == wantedIdx { selectedWindowIndices.append(idx) }
         } else if let wantedTitle = targetWindowTitle, !wantedTitle.isEmpty {
             if title.localizedCaseInsensitiveContains(wantedTitle) { selectedWindowIndices.append(idx) }
         } else if let tb = targetBounds, let f = frame {
-            let dx = abs((f["x"] ?? 0) - Double(tb.origin.x))
-            let dy = abs((f["y"] ?? 0) - Double(tb.origin.y))
-            let dw = abs((f["width"] ?? 0) - Double(tb.width))
-            let dh = abs((f["height"] ?? 0) - Double(tb.height))
-            if dx < 25 && dy < 25 && dw < 35 && dh < 35 {
+            if boundsMatchTarget(f, tb) {
                 selectedWindowIndices.append(idx)
             }
         }
     }
 
-    if selectedWindowIndices.isEmpty && !windows.isEmpty {
+    if !sheetOnly && selectedSheetRoots.isEmpty && selectedWindowIndices.isEmpty && !windows.isEmpty {
         // Default: include main window first (or index 0) and any non-minimized standard windows (up to 3)
         let nonMin = windows.indices.filter { !(axBoolAttr(windows[$0], kAXMinimizedAttribute) ?? false) }
         if !nonMin.isEmpty {
@@ -369,11 +483,11 @@ func cmdSnapshot(_ req: [String: Any]) {
         }()
 
         let shouldInclude: Bool = {
-            if !hasSize && role != "AXWindow" && role != "AXMenuItem" { return false }
+            if !hasSize && role != "AXWindow" && role != "AXSheet" && role != "AXMenuItem" { return false }
             if interactiveOnly {
                 return (hasAction || (isInteractiveRole && (hasText || role == "AXTextField" || role == "AXTextArea" || role == "AXSearchField" || role == "AXCheckBox" || role == "AXPopUpButton")))
             }
-            return role == "AXWindow" || hasAction || hasText || isInteractiveRole || focused
+            return role == "AXWindow" || role == "AXSheet" || hasAction || hasText || isInteractiveRole || focused
         }()
 
         if shouldInclude {
@@ -406,11 +520,31 @@ func cmdSnapshot(_ req: [String: Any]) {
             }
             traverse(child, path: path + [i], depth: depth + 1)
         }
+        // Also traverse attached kAXSheetsAttribute sheets not exposed via axChildren(win)
+        if role == "AXWindow" && elements.count < maxElements {
+            let attrSheets = (axCopyAttr(el, "AXSheets") as? [AXUIElement]) ?? []
+            for (sIdx, sheet) in attrSheets.enumerated() {
+                if elements.count >= maxElements {
+                    truncated = true
+                    break
+                }
+                if children.contains(where: { CFEqual($0, sheet) }) { continue }
+                traverse(sheet, path: path + [-1, sIdx], depth: depth + 1)
+            }
+        }
     }
 
-    for idx in selectedWindowIndices {
-        if idx >= 0 && idx < windows.count {
-            traverse(windows[idx], path: [idx], depth: 0)
+    let isolatedSheet = !selectedSheetRoots.isEmpty
+    if isolatedSheet {
+        selectedWindowIndices = Array(Set(selectedSheetRoots.map { $0.windowIndex })).sorted()
+        for sr in selectedSheetRoots {
+            traverse(sr.element, path: sr.path, depth: 0)
+        }
+    } else {
+        for idx in selectedWindowIndices {
+            if idx >= 0 && idx < windows.count {
+                traverse(windows[idx], path: [idx], depth: 0)
+            }
         }
     }
 
@@ -436,6 +570,7 @@ func cmdSnapshot(_ req: [String: Any]) {
         "active": running?.isActive ?? false,
         "windows": windowSummaries,
         "selectedWindowIndices": selectedWindowIndices,
+        "isolatedSheet": isolatedSheet,
         "focusedElement": jsonOrNull(focusedInfo),
         "truncated": truncated,
         "elementCount": elements.count,
@@ -1406,9 +1541,14 @@ func cmdOCR(_ req: [String: Any]) {
     let bw = boundsDict?["width"] ?? Double(cgImg.width)
     let bh = boundsDict?["height"] ?? Double(cgImg.height)
 
+    let fastFlag = (req["fast"] as? Bool) ?? false
+    let levelRaw = (req["level"] as? String)?.lowercased() ?? (fastFlag ? "fast" : "accurate")
+    let isFast = fastFlag || (levelRaw == "fast")
+    let langCorrection = (req["languageCorrection"] as? Bool) ?? !isFast
+
     let request = VNRecognizeTextRequest()
-    request.recognitionLevel = .accurate
-    request.usesLanguageCorrection = true
+    request.recognitionLevel = isFast ? .fast : .accurate
+    request.usesLanguageCorrection = langCorrection
     request.recognitionLanguages = (req["languages"] as? [String]) ?? ["ko-KR", "en-US"]
 
     let handler = VNImageRequestHandler(cgImage: cgImg, options: [:])
@@ -1438,7 +1578,13 @@ func cmdOCR(_ req: [String: Any]) {
             ]
         ])
     }
-    emitJSON(["ok": true, "count": lines.count, "lines": lines])
+    emitJSON([
+        "ok": true,
+        "level": isFast ? "fast" : "accurate",
+        "languageCorrection": langCorrection,
+        "count": lines.count,
+        "lines": lines
+    ])
 }
 
 // MARK: - App Lifecycle & Clipboard

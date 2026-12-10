@@ -488,6 +488,26 @@ export class ElementHandle {
     this._app._runtime._checkCancel();
     return callHelper("ax-action", { pid: this._app.pid, path: this.path, action: "inspect" });
   }
+
+  toJSON() {
+    return {
+      ref: this.ref,
+      path: this.path,
+      role: this.role,
+      subrole: this.subrole,
+      title: this.title,
+      description: this.description,
+      value: this.value,
+      placeholder: this.placeholder,
+      identifier: this.identifier,
+      enabled: this.enabled,
+      focused: this.focused,
+      interactive: this.interactive,
+      frame: this.frame,
+      center: this.center,
+      actions: this.actions
+    };
+  }
 }
 
 export class AppHandle {
@@ -501,6 +521,17 @@ export class AppHandle {
     this._byRef = new Map();
     this._lastSnapshot = null;
     this._lastWindowId = null;
+  }
+
+  toJSON() {
+    return {
+      pid: this.pid,
+      name: this.name,
+      bundleId: this.bundleId,
+      path: this.path,
+      lastWindowId: this._lastWindowId,
+      elementCount: this.elements.length
+    };
   }
 
   _assertAllowed() {
@@ -528,7 +559,8 @@ export class AppHandle {
       interactiveOnly: opts.interactiveOnly ?? false,
       windowIndex: opts.windowIndex,
       windowTitle: opts.windowTitle,
-      windowId: opts.windowId
+      windowId: opts.windowId,
+      sheetOnly: Boolean(opts.sheetOnly)
     });
     if (!snap.ok) {
       throw new Error(snap.error || "Failed to capture accessibility snapshot");
@@ -1122,22 +1154,32 @@ export class AppHandle {
 
   async ocr(opts = {}) {
     this._assertAllowed();
+    const level = opts.fast ? "fast" : String(opts.level || "accurate").toLowerCase();
+    const ocrTimeoutMs = Math.max(5000, Number(opts.timeoutMs) || 45000);
     const shot = await this.screenshot({
       windowId: opts.windowId,
       crop: opts.crop,
-      maxDimension: opts.maxDimension ?? 2200,
+      maxDimension: opts.maxDimension ?? 1800,
       annotate: false,
       emit: opts.emit ?? false
     });
-    const ocrRes = await callHelper("ocr", {
+    const ocrPayload = {
       imagePath: shot.outputPath,
       logicalBounds: shot.logicalBounds,
-      languages: opts.languages || ["ko-KR", "en-US"]
-    });
+      languages: opts.languages || ["ko-KR", "en-US"],
+      level,
+      fast: level === "fast"
+    };
+    if (typeof opts.languageCorrection === "boolean") {
+      ocrPayload.languageCorrection = opts.languageCorrection;
+    }
+    const ocrRes = await callHelper("ocr", ocrPayload, ocrTimeoutMs);
     if (!ocrRes.ok) throw new Error(ocrRes.error || "OCR failed");
     return {
       ok: true,
       windowTitle: shot.windowTitle,
+      level: ocrRes.level || level,
+      languageCorrection: ocrRes.languageCorrection,
       count: ocrRes.count,
       lines: ocrRes.lines
     };
@@ -1663,11 +1705,19 @@ export class CuaRuntime {
     const imagePath = typeof imageOrPath === "string" ? imageOrPath : imageOrPath?.outputPath;
     const logicalBounds = opts.logicalBounds || imageOrPath?.logicalBounds;
     if (!imagePath) throw new Error("Provide an image file path or a screenshot() result.");
-    return callHelper("ocr", {
+    const level = opts.fast ? "fast" : String(opts.level || "accurate").toLowerCase();
+    const ocrTimeoutMs = Math.max(5000, Number(opts.timeoutMs) || 45000);
+    const ocrPayload = {
       imagePath,
       logicalBounds,
-      languages: opts.languages || ["ko-KR", "en-US"]
-    });
+      languages: opts.languages || ["ko-KR", "en-US"],
+      level,
+      fast: level === "fast"
+    };
+    if (typeof opts.languageCorrection === "boolean") {
+      ocrPayload.languageCorrection = opts.languageCorrection;
+    }
+    return callHelper("ocr", ocrPayload, ocrTimeoutMs);
   }
 
   async getBrowser(opts = {}) {

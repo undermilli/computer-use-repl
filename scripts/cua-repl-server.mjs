@@ -22950,6 +22950,7 @@ var DOC_STATE = `
 
 You are running inside the persistent \`computer-use-repl\` JavaScript runtime (\`cua\` and \`nodeRepl\` are pre-initialized).
 All variables declared with \`let\` / \`const\` / \`var\` persist across \`js\` calls until \`js_reset\`.
+**VM Sandbox**: Only \`cua\`, \`nodeRepl\`, \`console\`, \`fetch\`, \`Buffer\`, \`URL\`, \`URLSearchParams\`, \`TextEncoder\`, \`TextDecoder\`, and timers are exposed \u2014 \`require\`, \`fs\`, \`process\`, and dynamic \`import()\` are intentionally unavailable. Use your host's file/shell tools for local file I/O and pass absolute file paths into \`tab.setInputFiles()\` or \`nodeRepl.emitImage()\`.
 
 ## Core Entry Points
 - \`await cua.getState({ includeBrowsers = true })\` \u2014 List running ${OS_LABEL} apps, windows, displays, mouse position, and open browser tabs.
@@ -22983,12 +22984,12 @@ var DOC_APP = `
 All actions run in **strict background mode by default** (direct ${TREE_TECH} actions first, then \`${BG_INPUT_TECH}\`, with automatic focus-restore guards if an app self-activates during AX/menu/launch/open/save dialogs) so windows are **not** raised and the user's physical mouse cursor/focus are **not** stolen. For multi-window apps, prefer \`await app.selectWindow({ windowTitle })\` or \`await app.menu(path, { windowTitle })\` instead of \`app.focus()\`. Only escalate with \`{ foreground: true }\` (or a **brief** \`cua.withForeground(...)\` for one OS-gated step \u2014 never wrap multi-file loops or \`waitFor\`/\`sleep\`) when an app genuinely ignores background input; previous active focus is restored automatically, and cursor position is restored only if HID mouse input actually moved it.
 
 ## Inspection & Querying
-- \`await app.snapshot({ windowIndex, windowTitle, windowId, maxDepth: 12, maxElements: 450, interactiveOnly: false })\` \u2014 Capture fresh ${TREE_TECH} tree with \`@e1\`, \`@e2\`... refs.
-- \`app.find(query)\` / \`app.findAll(query)\` \u2014 Filter cached snapshot elements by string, RegExp, or object \`{ role, title, text, description, identifier, interactive, enabled }\`. Returns \`ElementHandle\`.
+- \`await app.snapshot({ windowIndex, windowTitle, windowId, sheetOnly: false, maxDepth: 12, maxElements: 450, interactiveOnly: false })\` \u2014 Capture fresh ${TREE_TECH} tree with \`@e1\`, \`@e2\`... refs. On macOS, passing a sheet's \`windowId\` or \`sheetOnly: true\` isolates the attached \`AXSheet\` (e.g. Open/Save panels) so the parent window does not exhaust \`maxElements\`.
+- \`app.find(query)\` / \`app.findAll(query)\` \u2014 Filter cached snapshot elements by string, RegExp, or object \`{ role, title, text, description, identifier, interactive, enabled }\`. Returns \`ElementHandle\` (safe to \`JSON.stringify()\`).
 - \`app.element("@e12")\` \u2014 Get an \`ElementHandle\` by ref.
 - \`await app.windows()\` \u2014 List app windows (id, title, bounds, minimized).
 - \`await app.screenshot({ windowId, crop, maxDimension: 1600, annotate: false | true | "actionable" | "all", emit: true })\` \u2014 Background-capable window capture via ${CAPTURE_TECH} (\`annotate: true\` / \`"actionable"\` draws clean Set-of-Mark boxes only on clickable/input controls; \`"all"\` includes text/containers).
-- \`await app.ocr({ windowId, languages: ["ko-KR", "en-US"] })\` \u2014 Run ${OCR_TECH} on the app window and get text + logical bounding boxes (ideal for canvas/custom UIs).
+- \`await app.ocr({ windowId, crop, maxDimension: 1800, level: "accurate" | "fast", fast: false, languageCorrection, timeoutMs: 45000, languages: ["ko-KR", "en-US"] })\` \u2014 Run ${OCR_TECH} on the app window and get text + logical bounding boxes (use \`crop\` on large windows; \`level: "fast"\` is ultra-fast ~0.2s for Latin/English text, while Korean/CJK requires default \`"accurate"\`).
 - \`await app.waitFor(query, { timeoutMs: 10000, intervalMs: 400 })\` \u2014 Poll snapshots until an element matches.
 
 ## Actions (Strict background by default: ${TREE_TECH} \u2192 \`${BG_INPUT_TECH}\`; explicit \`{ foreground: true }\` fallback)
@@ -23028,6 +23029,7 @@ Use the \`cua\` browser surface when coordinating native ${OS_LABEL} apps and br
 - \`await tab.click(cssSelectorOrViewportXY, { button, count, modifiers })\` \u2014 Zero-focus click via CDP \`Input.dispatchMouseEvent\` (works on **cross-origin iframes** without raising the window or moving the mouse cursor!).
 - \`await tab.doubleClick(target, opts)\` / \`await tab.rightClick(target, opts)\` / \`await tab.move(x, y)\`
 - \`await tab.type(text, { selector, clear: false, submit: false, newlineShift: false })\` \u2014 Zero-focus Unicode typing via CDP \`Input.insertText\` (**never touches OS clipboard** or window focus).
+- \`await tab.setInputFiles(selector, filePathOrArray, { index: 0, maxBytes: 262144000 })\` \u2014 **Preferred for browser file uploads**: attaches local files directly to \`<input type="file">\` (including open/closed shadow DOM & iframes) in background with zero OS file picker dialogs (uses streamed \`DataTransfer\` + \`File\` over the extension bridge, or \`DOM.setFileInputFiles\` on raw CDP). Pass \`[]\` to clear.
 - \`await tab.press(key, { modifiers, repeat })\` / \`await tab.hotkey("ctrl+a")\` \u2014 Zero-focus key event via CDP \`Input.dispatchKeyEvent\`.
 - \`await tab.scroll(dx, dy, { x, y })\` \u2014 Zero-focus scroll via CDP \`mouseWheel\`.
 - \`await tab.navigate(url)\` \u2014 Navigate to a URL in the background.
@@ -23446,7 +23448,7 @@ function registerAllowedExtensionId(rawId, { port = 19222, version: version3 = "
 }
 
 // extension-bridge.mjs
-var BRIDGE_VERSION = "1.1.10";
+var BRIDGE_VERSION = "1.1.11";
 var WS_MAGIC = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 var MAX_FRAME_BYTES = 32 * 1024 * 1024;
 var DEFAULT_PORT = 19222;
@@ -23865,6 +23867,44 @@ function getExtensionBridgeStatus() {
 }
 
 // browser-bridge.mjs
+var MIME_BY_EXT = {
+  ".mp4": "video/mp4",
+  ".mov": "video/quicktime",
+  ".webm": "video/webm",
+  ".mkv": "video/x-matroska",
+  ".avi": "video/x-msvideo",
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".webp": "image/webp",
+  ".gif": "image/gif",
+  ".svg": "image/svg+xml",
+  ".heic": "image/heic",
+  ".pdf": "application/pdf",
+  ".txt": "text/plain",
+  ".csv": "text/csv",
+  ".json": "application/json",
+  ".html": "text/html",
+  ".htm": "text/html",
+  ".md": "text/markdown",
+  ".zip": "application/zip",
+  ".doc": "application/msword",
+  ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  ".xls": "application/vnd.ms-excel",
+  ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  ".ppt": "application/vnd.ms-powerpoint",
+  ".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+  ".hwp": "application/x-hwp",
+  ".hwpx": "application/hwp+zip",
+  ".mp3": "audio/mpeg",
+  ".wav": "audio/wav",
+  ".m4a": "audio/mp4",
+  ".ogg": "audio/ogg"
+};
+function guessMimeType(filePath) {
+  const ext = path4.extname(String(filePath || "")).toLowerCase();
+  return MIME_BY_EXT[ext] || "application/octet-stream";
+}
 function extensionInstallHint(actionLabel, extra = "") {
   const suffix = extra ? ` ${extra}` : "";
   return `${actionLabel} requires the Computer Use REPL Bridge extension (zero-prompt, auto-paired) or CDP. Offer to open the install page in the user's external Chromium browser via cua.openExtensionStore() (call after user agrees), or show this plain URL in a copyable code block for Chrome/Edge/Brave (do not click inside an embedded webview): ${EXTENSION_STORE_URL}${suffix}`;
@@ -24774,6 +24814,21 @@ var TabHandle = class {
     this._runtime = runtime;
     this._focusEmulated = false;
   }
+  toJSON() {
+    return {
+      id: this.id,
+      browser: this.browser,
+      url: this.url,
+      title: this.title,
+      windowIndex: this.windowIndex,
+      tabIndex: this.tabIndex,
+      tabId: this.tabId,
+      groupId: this.groupId,
+      windowId: this.windowId,
+      pid: this.pid,
+      backend: this.backend
+    };
+  }
   _hasCdp() {
     if (this.backend === "extension" && this._extClient) return true;
     return this.backend === "cdp" && Boolean(this._cdpClient || this.wsUrl);
@@ -25124,6 +25179,351 @@ var TabHandle = class {
     }
     return { ok: true, length: str.length, method: "cdp-background" };
   }
+  async setInputFiles(selectorOrOpts, filesArg, optsArg = {}) {
+    this._runtime._checkCancel();
+    if (!this._hasCdp()) {
+      throw new Error(
+        extensionInstallHint(
+          "tab.setInputFiles()",
+          '(Sets local files directly on <input type="file"> via CDP DOM.setFileInputFiles without opening OS file dialogs.)'
+        )
+      );
+    }
+    let selector = 'input[type="file"]';
+    let rawFiles = filesArg;
+    let opts = optsArg && typeof optsArg === "object" ? optsArg : {};
+    if (selectorOrOpts && typeof selectorOrOpts === "object" && !Array.isArray(selectorOrOpts)) {
+      opts = selectorOrOpts;
+      selector = typeof opts.selector === "string" && opts.selector.trim() ? opts.selector.trim() : 'input[type="file"]';
+      rawFiles = opts.files;
+    } else if (typeof selectorOrOpts === "string" && selectorOrOpts.trim()) {
+      selector = selectorOrOpts.trim();
+    }
+    if (typeof rawFiles === "string") {
+      rawFiles = [rawFiles];
+    }
+    if (!Array.isArray(rawFiles)) {
+      throw new Error(
+        `tab.setInputFiles() requires a file path string or an array of file paths (e.g. tab.setInputFiles('input[type="file"]', '/abs/path/file.mp4')).`
+      );
+    }
+    const resolvedFiles = [];
+    for (const entry of rawFiles) {
+      if (typeof entry !== "string" || !entry.trim()) {
+        throw new Error(`tab.setInputFiles() received an invalid file path: ${JSON.stringify(entry)}`);
+      }
+      const absPath = path4.resolve(entry.trim());
+      if (!fs4.existsSync(absPath)) {
+        throw new Error(`tab.setInputFiles(): file not found: ${absPath}`);
+      }
+      const st = fs4.statSync(absPath);
+      if (!st.isFile()) {
+        throw new Error(`tab.setInputFiles(): path is not a regular file: ${absPath}`);
+      }
+      resolvedFiles.push(absPath);
+    }
+    const index = Number.isInteger(opts.index) && opts.index >= 0 ? opts.index : 0;
+    const timeoutMs = Math.max(5e3, Number(opts.timeoutMs) || 15e3);
+    await this._cdp("DOM.enable", {}, Math.min(8e3, timeoutMs)).catch(() => {
+    });
+    const selJson = JSON.stringify(selector);
+    const findExpr = `(() => {
+      const sel = ${selJson};
+      const targetIndex = ${index};
+      const found = [];
+      const seen = new Set();
+      const addIfFileInput = (el) => {
+        if (!el || el.nodeType !== 1) return;
+        let candidate = null;
+        if (el.tagName === "INPUT" && String(el.type || "").toLowerCase() === "file") {
+          candidate = el;
+        } else if (el.control && el.control.tagName === "INPUT" && String(el.control.type || "").toLowerCase() === "file") {
+          candidate = el.control;
+        } else if (typeof el.querySelector === "function") {
+          const nested = el.querySelector('input[type="file"]');
+          if (nested) candidate = nested;
+        }
+        if (candidate && !seen.has(candidate)) {
+          seen.add(candidate);
+          found.push(candidate);
+        }
+      };
+      const walk = (root) => {
+        if (!root) return;
+        try {
+          if (typeof root.querySelectorAll === "function") {
+            for (const el of root.querySelectorAll(sel)) addIfFileInput(el);
+          }
+        } catch {}
+        let all = [];
+        try {
+          all = typeof root.querySelectorAll === "function" ? root.querySelectorAll("*") : [];
+        } catch {}
+        for (const el of all) {
+          if (el.shadowRoot) walk(el.shadowRoot);
+          if (el.tagName === "IFRAME" || el.tagName === "FRAME") {
+            try {
+              if (el.contentDocument) walk(el.contentDocument);
+            } catch {}
+          }
+        }
+      };
+      walk(document);
+      return found[targetIndex] || null;
+    })()`;
+    let objectId = null;
+    let backendNodeId = null;
+    let matchedVia = "runtime-query";
+    try {
+      const evalRes = await this._cdp("Runtime.evaluate", {
+        expression: findExpr,
+        returnByValue: false,
+        awaitPromise: false
+      }, timeoutMs);
+      if (evalRes?.result?.objectId && evalRes.result.subtype !== "null") {
+        objectId = evalRes.result.objectId;
+      }
+    } catch {
+    }
+    if (!objectId) {
+      const doc = await this._cdp("DOM.getDocument", { depth: -1, pierce: true }, timeoutMs);
+      const attrMap = (node2) => {
+        const map = {};
+        const attrs = Array.isArray(node2?.attributes) ? node2.attributes : [];
+        for (let i = 0; i + 1 < attrs.length; i += 2) {
+          map[String(attrs[i]).toLowerCase()] = String(attrs[i + 1]);
+        }
+        return map;
+      };
+      const idMatch = selector.match(/#([A-Za-z0-9_-]+)/);
+      const nameMatch = selector.match(/\[name\s*=\s*["']?([^"'\]]+)["']?\]/i);
+      const acceptMatch = selector.match(/\[accept\s*=\s*["']?([^"'\]]+)["']?\]/i);
+      const classMatches = [...selector.matchAll(/\.([A-Za-z0-9_-]+)/g)].map((m) => m[1]);
+      const matchesSelectorHint = (attrs) => {
+        if (idMatch && attrs.id !== idMatch[1]) return false;
+        if (nameMatch && attrs.name !== nameMatch[1]) return false;
+        if (acceptMatch && !(attrs.accept || "").includes(acceptMatch[1])) return false;
+        if (classMatches.length > 0) {
+          const cls = new Set(String(attrs.class || "").split(/\s+/).filter(Boolean));
+          for (const c of classMatches) {
+            if (!cls.has(c)) return false;
+          }
+        }
+        return true;
+      };
+      const candidates = [];
+      const visit = (node2) => {
+        if (!node2 || typeof node2 !== "object") return;
+        if (String(node2.nodeName || "").toUpperCase() === "INPUT") {
+          const attrs = attrMap(node2);
+          if (String(attrs.type || "").toLowerCase() === "file" && matchesSelectorHint(attrs)) {
+            candidates.push(node2);
+          }
+        }
+        if (Array.isArray(node2.children)) {
+          for (const c of node2.children) visit(c);
+        }
+        if (Array.isArray(node2.shadowRoots)) {
+          for (const sr of node2.shadowRoots) visit(sr);
+        }
+        if (node2.contentDocument) visit(node2.contentDocument);
+      };
+      visit(doc?.root);
+      const targetNode = candidates[index];
+      if (targetNode && typeof targetNode.backendNodeId === "number") {
+        backendNodeId = targetNode.backendNodeId;
+        matchedVia = "dom-pierce";
+      }
+    }
+    if (!objectId && backendNodeId == null) {
+      throw new Error(
+        `tab.setInputFiles(): no <input type="file"> matched selector ${JSON.stringify(selector)} (index=${index}). If the page only inserts the file input after a click, inspect the DOM first or pass 'input[type="file"]'.`
+      );
+    }
+    const setParams = objectId ? { files: resolvedFiles, objectId } : { files: resolvedFiles, backendNodeId };
+    let usedDataTransfer = false;
+    let verifiedFiles = null;
+    const tryNativeSetFiles = this.backend !== "extension" || opts.preferNativeCdp === true;
+    let nativeErr = null;
+    if (tryNativeSetFiles) {
+      try {
+        await this._cdp("DOM.setFileInputFiles", setParams, timeoutMs);
+      } catch (err) {
+        const msg = String(err?.message || err);
+        if (/not allowed|-32000/i.test(msg)) {
+          nativeErr = err;
+        } else {
+          throw err;
+        }
+      }
+    }
+    if (!tryNativeSetFiles || nativeErr) {
+      usedDataTransfer = true;
+      let targetObjId = objectId;
+      if (!targetObjId && backendNodeId != null) {
+        const resolved = await this._cdp("DOM.resolveNode", { backendNodeId }, Math.min(8e3, timeoutMs));
+        targetObjId = resolved?.object?.objectId || null;
+      }
+      if (!targetObjId) {
+        if (nativeErr) throw nativeErr;
+        throw new Error(`tab.setInputFiles(): unable to resolve target <input type="file"> object for DataTransfer injection.`);
+      }
+      const maxBytes = Math.max(1024 * 1024, Number(opts.maxBytes) || 250 * 1024 * 1024);
+      let totalBytes = 0;
+      const fileMetas = resolvedFiles.map((absPath) => {
+        const st = fs4.statSync(absPath);
+        totalBytes += st.size;
+        return {
+          absPath,
+          name: path4.basename(absPath),
+          size: st.size,
+          mimeType: guessMimeType(absPath),
+          lastModified: Math.round(st.mtimeMs || Date.now())
+        };
+      });
+      if (totalBytes > maxBytes) {
+        throw new Error(
+          `tab.setInputFiles(): total file size (${totalBytes} bytes) exceeds maxBytes (${maxBytes}) for extension DataTransfer injection. Pass a larger { maxBytes } option if needed.`
+        );
+      }
+      let stateObjId = null;
+      try {
+        const stateRes = await this._cdp("Runtime.callFunctionOn", {
+          objectId: targetObjId,
+          functionDeclaration: `function() { return { files: [], cur: null }; }`,
+          returnByValue: false
+        }, Math.min(8e3, timeoutMs));
+        stateObjId = stateRes?.result?.objectId;
+        if (!stateObjId) {
+          throw new Error("tab.setInputFiles(): failed to allocate DataTransfer staging state in page.");
+        }
+        const CHUNK_BYTES = 3 * 1024 * 1024;
+        for (const meta2 of fileMetas) {
+          this._runtime._checkCancel();
+          await this._cdp("Runtime.callFunctionOn", {
+            objectId: stateObjId,
+            functionDeclaration: `function(name, mimeType, lastModified) {
+              this.cur = { name, mimeType, lastModified, chunks: [] };
+            }`,
+            arguments: [{ value: meta2.name }, { value: meta2.mimeType }, { value: meta2.lastModified }],
+            returnByValue: true
+          }, Math.min(8e3, timeoutMs));
+          const fd = fs4.openSync(meta2.absPath, "r");
+          try {
+            const buf = Buffer.allocUnsafe(Math.min(CHUNK_BYTES, Math.max(1, meta2.size)));
+            let offset2 = 0;
+            while (offset2 < meta2.size) {
+              this._runtime._checkCancel();
+              const toRead = Math.min(buf.length, meta2.size - offset2);
+              const bytesRead = fs4.readSync(fd, buf, 0, toRead, offset2);
+              if (bytesRead <= 0) break;
+              const b64 = buf.subarray(0, bytesRead).toString("base64");
+              await this._cdp("Runtime.callFunctionOn", {
+                objectId: stateObjId,
+                functionDeclaration: `function(b64) {
+                  const bin = atob(b64);
+                  const arr = new Uint8Array(bin.length);
+                  for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+                  this.cur.chunks.push(arr);
+                }`,
+                arguments: [{ value: b64 }],
+                returnByValue: true
+              }, Math.max(15e3, timeoutMs));
+              offset2 += bytesRead;
+            }
+          } finally {
+            fs4.closeSync(fd);
+          }
+          await this._cdp("Runtime.callFunctionOn", {
+            objectId: stateObjId,
+            functionDeclaration: `function(el) {
+              const win = (el && el.ownerDocument && el.ownerDocument.defaultView) || window;
+              const c = this.cur;
+              const file = new win.File(c.chunks, c.name, { type: c.mimeType, lastModified: c.lastModified });
+              this.files.push(file);
+              this.cur = null;
+              return file.size;
+            }`,
+            arguments: [{ objectId: targetObjId }],
+            returnByValue: true
+          }, Math.min(1e4, timeoutMs));
+        }
+        const commitRes = await this._cdp("Runtime.callFunctionOn", {
+          objectId: targetObjId,
+          functionDeclaration: `function(state) {
+            const win = (this.ownerDocument && this.ownerDocument.defaultView) || window;
+            const dt = new win.DataTransfer();
+            for (const f of state.files) dt.items.add(f);
+            this.files = dt.files;
+            this.dispatchEvent(new win.Event("input", { bubbles: true, composed: true }));
+            this.dispatchEvent(new win.Event("change", { bubbles: true, composed: true }));
+            return Array.from(this.files || []).map((f) => ({ name: f.name, size: f.size, type: f.type }));
+          }`,
+          arguments: [{ objectId: stateObjId }],
+          returnByValue: true
+        }, Math.min(1e4, timeoutMs));
+        if (Array.isArray(commitRes?.result?.value)) {
+          verifiedFiles = commitRes.result.value;
+        }
+      } finally {
+        if (stateObjId) {
+          await this._cdp("Runtime.releaseObject", { objectId: stateObjId }, 3e3).catch(() => {
+          });
+        }
+        await this._cdp("Runtime.releaseObject", { objectId: targetObjId }, 3e3).catch(() => {
+        });
+      }
+      return {
+        ok: true,
+        selector,
+        index,
+        files: resolvedFiles,
+        fileCount: verifiedFiles ? verifiedFiles.length : resolvedFiles.length,
+        fileNames: verifiedFiles ? verifiedFiles.map((f) => f.name) : resolvedFiles.map((f) => path4.basename(f)),
+        matchedVia,
+        method: "cdp-datatransfer"
+      };
+    }
+    let verifiedNames = null;
+    try {
+      let inspectObjId = objectId;
+      if (!inspectObjId && backendNodeId != null) {
+        const resolved = await this._cdp("DOM.resolveNode", { backendNodeId }, 5e3).catch(() => null);
+        inspectObjId = resolved?.object?.objectId || null;
+      }
+      if (inspectObjId) {
+        const dispatchFlag = Boolean(opts.dispatchEvents);
+        const verifyRes = await this._cdp("Runtime.callFunctionOn", {
+          objectId: inspectObjId,
+          functionDeclaration: `function(shouldDispatch) {
+            if (shouldDispatch) {
+              this.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
+              this.dispatchEvent(new Event("change", { bubbles: true, composed: true }));
+            }
+            return Array.from(this.files || []).map((f) => f.name);
+          }`,
+          arguments: [{ value: dispatchFlag }],
+          returnByValue: true
+        }, 5e3).catch(() => null);
+        if (Array.isArray(verifyRes?.result?.value)) {
+          verifiedNames = verifyRes.result.value;
+        }
+        await this._cdp("Runtime.releaseObject", { objectId: inspectObjId }, 3e3).catch(() => {
+        });
+      }
+    } catch {
+    }
+    return {
+      ok: true,
+      selector,
+      index,
+      files: resolvedFiles,
+      fileCount: verifiedNames ? verifiedNames.length : resolvedFiles.length,
+      fileNames: verifiedNames || resolvedFiles.map((f) => path4.basename(f)),
+      matchedVia,
+      method: usedDataTransfer ? "cdp-datatransfer" : "cdp-setFileInputFiles"
+    };
+  }
   async screenshot({ emit = true, fullPage = false, timeoutMs, allowTabPeek = true, format = "png", quality } = {}) {
     this._runtime._checkCancel();
     if (this._hasCdp()) {
@@ -25278,6 +25678,12 @@ var BrowserHandle = class {
     this.name = normalizeBrowserName(browserName);
     this.appName = BROWSER_APP_NAMES[this.name] || appNameForBrowser(this.name);
     this._runtime = runtime;
+  }
+  toJSON() {
+    return {
+      name: this.name,
+      appName: this.appName
+    };
   }
   async listTabs(opts = {}) {
     this._runtime._checkCancel();
@@ -25901,6 +26307,25 @@ var ElementHandle = class {
     this._app._runtime._checkCancel();
     return callHelper("ax-action", { pid: this._app.pid, path: this.path, action: "inspect" });
   }
+  toJSON() {
+    return {
+      ref: this.ref,
+      path: this.path,
+      role: this.role,
+      subrole: this.subrole,
+      title: this.title,
+      description: this.description,
+      value: this.value,
+      placeholder: this.placeholder,
+      identifier: this.identifier,
+      enabled: this.enabled,
+      focused: this.focused,
+      interactive: this.interactive,
+      frame: this.frame,
+      center: this.center,
+      actions: this.actions
+    };
+  }
 };
 var AppHandle = class {
   constructor(meta2, runtime) {
@@ -25913,6 +26338,16 @@ var AppHandle = class {
     this._byRef = /* @__PURE__ */ new Map();
     this._lastSnapshot = null;
     this._lastWindowId = null;
+  }
+  toJSON() {
+    return {
+      pid: this.pid,
+      name: this.name,
+      bundleId: this.bundleId,
+      path: this.path,
+      lastWindowId: this._lastWindowId,
+      elementCount: this.elements.length
+    };
   }
   _assertAllowed() {
     this._runtime._assertAppAllowed(this.name, this.bundleId);
@@ -25937,7 +26372,8 @@ var AppHandle = class {
       interactiveOnly: opts.interactiveOnly ?? false,
       windowIndex: opts.windowIndex,
       windowTitle: opts.windowTitle,
-      windowId: opts.windowId
+      windowId: opts.windowId,
+      sheetOnly: Boolean(opts.sheetOnly)
     });
     if (!snap.ok) {
       throw new Error(snap.error || "Failed to capture accessibility snapshot");
@@ -26462,22 +26898,32 @@ var AppHandle = class {
   }
   async ocr(opts = {}) {
     this._assertAllowed();
+    const level = opts.fast ? "fast" : String(opts.level || "accurate").toLowerCase();
+    const ocrTimeoutMs = Math.max(5e3, Number(opts.timeoutMs) || 45e3);
     const shot = await this.screenshot({
       windowId: opts.windowId,
       crop: opts.crop,
-      maxDimension: opts.maxDimension ?? 2200,
+      maxDimension: opts.maxDimension ?? 1800,
       annotate: false,
       emit: opts.emit ?? false
     });
-    const ocrRes = await callHelper("ocr", {
+    const ocrPayload = {
       imagePath: shot.outputPath,
       logicalBounds: shot.logicalBounds,
-      languages: opts.languages || ["ko-KR", "en-US"]
-    });
+      languages: opts.languages || ["ko-KR", "en-US"],
+      level,
+      fast: level === "fast"
+    };
+    if (typeof opts.languageCorrection === "boolean") {
+      ocrPayload.languageCorrection = opts.languageCorrection;
+    }
+    const ocrRes = await callHelper("ocr", ocrPayload, ocrTimeoutMs);
     if (!ocrRes.ok) throw new Error(ocrRes.error || "OCR failed");
     return {
       ok: true,
       windowTitle: shot.windowTitle,
+      level: ocrRes.level || level,
+      languageCorrection: ocrRes.languageCorrection,
       count: ocrRes.count,
       lines: ocrRes.lines
     };
@@ -26939,11 +27385,19 @@ var CuaRuntime = class {
     const imagePath = typeof imageOrPath === "string" ? imageOrPath : imageOrPath?.outputPath;
     const logicalBounds = opts.logicalBounds || imageOrPath?.logicalBounds;
     if (!imagePath) throw new Error("Provide an image file path or a screenshot() result.");
-    return callHelper("ocr", {
+    const level = opts.fast ? "fast" : String(opts.level || "accurate").toLowerCase();
+    const ocrTimeoutMs = Math.max(5e3, Number(opts.timeoutMs) || 45e3);
+    const ocrPayload = {
       imagePath,
       logicalBounds,
-      languages: opts.languages || ["ko-KR", "en-US"]
-    });
+      languages: opts.languages || ["ko-KR", "en-US"],
+      level,
+      fast: level === "fast"
+    };
+    if (typeof opts.languageCorrection === "boolean") {
+      ocrPayload.languageCorrection = opts.languageCorrection;
+    }
+    return callHelper("ocr", ocrPayload, ocrTimeoutMs);
   }
   async getBrowser(opts = {}) {
     this._checkCancel();
@@ -27279,11 +27733,12 @@ On the first invocation of \`js\`, or after \`js_reset\`, execute exactly one en
   \`let tab = await cua.createBrowserTab("chrome", url);\`
 
 All \`let\`/\`const\`/\`var\` bindings persist across \`js\` calls until \`js_reset\`.
+Sandbox: \`require\`, \`fs\`, \`process\`, and dynamic \`import()\` are unavailable inside \`js\` (use host file/shell tools for local file I/O and pass file paths to \`tab.setInputFiles()\` or \`nodeRepl.emitImage()\`).
 Use \`nodeRepl.write(value)\` to emit extra text and \`await nodeRepl.emitImage(img)\` to attach images.
 If context was compacted mid-task, call \`await cua.rewriteDocumentation()\`.
 For required manual user steps (login, 2FA, CAPTCHA, payment), call \`await cua.requestTakeover(reason)\` and wait for the user.`;
 var server = new Server(
-  { name: "computer-use-repl", version: "1.1.10" },
+  { name: "computer-use-repl", version: "1.1.11" },
   { capabilities: { tools: {} } }
 );
 startExtensionBridge();

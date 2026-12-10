@@ -13,6 +13,46 @@ import {
 
 export { OFFICIAL_EXTENSION_ID, EXTENSION_STORE_URL };
 
+const MIME_BY_EXT = {
+  ".mp4": "video/mp4",
+  ".mov": "video/quicktime",
+  ".webm": "video/webm",
+  ".mkv": "video/x-matroska",
+  ".avi": "video/x-msvideo",
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".webp": "image/webp",
+  ".gif": "image/gif",
+  ".svg": "image/svg+xml",
+  ".heic": "image/heic",
+  ".pdf": "application/pdf",
+  ".txt": "text/plain",
+  ".csv": "text/csv",
+  ".json": "application/json",
+  ".html": "text/html",
+  ".htm": "text/html",
+  ".md": "text/markdown",
+  ".zip": "application/zip",
+  ".doc": "application/msword",
+  ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  ".xls": "application/vnd.ms-excel",
+  ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  ".ppt": "application/vnd.ms-powerpoint",
+  ".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+  ".hwp": "application/x-hwp",
+  ".hwpx": "application/hwp+zip",
+  ".mp3": "audio/mpeg",
+  ".wav": "audio/wav",
+  ".m4a": "audio/mp4",
+  ".ogg": "audio/ogg"
+};
+
+function guessMimeType(filePath) {
+  const ext = path.extname(String(filePath || "")).toLowerCase();
+  return MIME_BY_EXT[ext] || "application/octet-stream";
+}
+
 function extensionInstallHint(actionLabel, extra = "") {
   const suffix = extra ? ` ${extra}` : "";
   return (
@@ -1039,6 +1079,22 @@ export class TabHandle {
     this._focusEmulated = false;
   }
 
+  toJSON() {
+    return {
+      id: this.id,
+      browser: this.browser,
+      url: this.url,
+      title: this.title,
+      windowIndex: this.windowIndex,
+      tabIndex: this.tabIndex,
+      tabId: this.tabId,
+      groupId: this.groupId,
+      windowId: this.windowId,
+      pid: this.pid,
+      backend: this.backend
+    };
+  }
+
   _hasCdp() {
     if (this.backend === "extension" && this._extClient) return true;
     return this.backend === "cdp" && Boolean(this._cdpClient || this.wsUrl);
@@ -1419,6 +1475,381 @@ export class TabHandle {
     return { ok: true, length: str.length, method: "cdp-background" };
   }
 
+  async setInputFiles(selectorOrOpts, filesArg, optsArg = {}) {
+    this._runtime._checkCancel();
+    if (!this._hasCdp()) {
+      throw new Error(
+        extensionInstallHint(
+          "tab.setInputFiles()",
+          "(Sets local files directly on <input type=\"file\"> via CDP DOM.setFileInputFiles without opening OS file dialogs.)"
+        )
+      );
+    }
+
+    let selector = 'input[type="file"]';
+    let rawFiles = filesArg;
+    let opts = optsArg && typeof optsArg === "object" ? optsArg : {};
+    if (selectorOrOpts && typeof selectorOrOpts === "object" && !Array.isArray(selectorOrOpts)) {
+      opts = selectorOrOpts;
+      selector = typeof opts.selector === "string" && opts.selector.trim()
+        ? opts.selector.trim()
+        : 'input[type="file"]';
+      rawFiles = opts.files;
+    } else if (typeof selectorOrOpts === "string" && selectorOrOpts.trim()) {
+      selector = selectorOrOpts.trim();
+    }
+
+    if (typeof rawFiles === "string") {
+      rawFiles = [rawFiles];
+    }
+    if (!Array.isArray(rawFiles)) {
+      throw new Error(
+        'tab.setInputFiles() requires a file path string or an array of file paths (e.g. tab.setInputFiles(\'input[type="file"]\', \'/abs/path/file.mp4\')).'
+      );
+    }
+
+    const resolvedFiles = [];
+    for (const entry of rawFiles) {
+      if (typeof entry !== "string" || !entry.trim()) {
+        throw new Error(`tab.setInputFiles() received an invalid file path: ${JSON.stringify(entry)}`);
+      }
+      const absPath = path.resolve(entry.trim());
+      if (!fs.existsSync(absPath)) {
+        throw new Error(`tab.setInputFiles(): file not found: ${absPath}`);
+      }
+      const st = fs.statSync(absPath);
+      if (!st.isFile()) {
+        throw new Error(`tab.setInputFiles(): path is not a regular file: ${absPath}`);
+      }
+      resolvedFiles.push(absPath);
+    }
+
+    const index = Number.isInteger(opts.index) && opts.index >= 0 ? opts.index : 0;
+    const timeoutMs = Math.max(5000, Number(opts.timeoutMs) || 15000);
+    await this._cdp("DOM.enable", {}, Math.min(8000, timeoutMs)).catch(() => {});
+
+    // Stage 1: Resolve <input type="file"> across document, open shadow roots, and same-origin iframes via Runtime.evaluate
+    const selJson = JSON.stringify(selector);
+    const findExpr = `(() => {
+      const sel = ${selJson};
+      const targetIndex = ${index};
+      const found = [];
+      const seen = new Set();
+      const addIfFileInput = (el) => {
+        if (!el || el.nodeType !== 1) return;
+        let candidate = null;
+        if (el.tagName === "INPUT" && String(el.type || "").toLowerCase() === "file") {
+          candidate = el;
+        } else if (el.control && el.control.tagName === "INPUT" && String(el.control.type || "").toLowerCase() === "file") {
+          candidate = el.control;
+        } else if (typeof el.querySelector === "function") {
+          const nested = el.querySelector('input[type="file"]');
+          if (nested) candidate = nested;
+        }
+        if (candidate && !seen.has(candidate)) {
+          seen.add(candidate);
+          found.push(candidate);
+        }
+      };
+      const walk = (root) => {
+        if (!root) return;
+        try {
+          if (typeof root.querySelectorAll === "function") {
+            for (const el of root.querySelectorAll(sel)) addIfFileInput(el);
+          }
+        } catch {}
+        let all = [];
+        try {
+          all = typeof root.querySelectorAll === "function" ? root.querySelectorAll("*") : [];
+        } catch {}
+        for (const el of all) {
+          if (el.shadowRoot) walk(el.shadowRoot);
+          if (el.tagName === "IFRAME" || el.tagName === "FRAME") {
+            try {
+              if (el.contentDocument) walk(el.contentDocument);
+            } catch {}
+          }
+        }
+      };
+      walk(document);
+      return found[targetIndex] || null;
+    })()`;
+
+    let objectId = null;
+    let backendNodeId = null;
+    let matchedVia = "runtime-query";
+
+    try {
+      const evalRes = await this._cdp("Runtime.evaluate", {
+        expression: findExpr,
+        returnByValue: false,
+        awaitPromise: false
+      }, timeoutMs);
+      if (evalRes?.result?.objectId && evalRes.result.subtype !== "null") {
+        objectId = evalRes.result.objectId;
+      }
+    } catch {}
+
+    // Stage 2: Pierced DOM tree fallback (covers closed shadow roots & cross-frame documents accessible to CDP)
+    if (!objectId) {
+      const doc = await this._cdp("DOM.getDocument", { depth: -1, pierce: true }, timeoutMs);
+      const attrMap = (node) => {
+        const map = {};
+        const attrs = Array.isArray(node?.attributes) ? node.attributes : [];
+        for (let i = 0; i + 1 < attrs.length; i += 2) {
+          map[String(attrs[i]).toLowerCase()] = String(attrs[i + 1]);
+        }
+        return map;
+      };
+      const idMatch = selector.match(/#([A-Za-z0-9_-]+)/);
+      const nameMatch = selector.match(/\[name\s*=\s*["']?([^"'\]]+)["']?\]/i);
+      const acceptMatch = selector.match(/\[accept\s*=\s*["']?([^"'\]]+)["']?\]/i);
+      const classMatches = [...selector.matchAll(/\.([A-Za-z0-9_-]+)/g)].map((m) => m[1]);
+
+      const matchesSelectorHint = (attrs) => {
+        if (idMatch && attrs.id !== idMatch[1]) return false;
+        if (nameMatch && attrs.name !== nameMatch[1]) return false;
+        if (acceptMatch && !(attrs.accept || "").includes(acceptMatch[1])) return false;
+        if (classMatches.length > 0) {
+          const cls = new Set(String(attrs.class || "").split(/\s+/).filter(Boolean));
+          for (const c of classMatches) {
+            if (!cls.has(c)) return false;
+          }
+        }
+        return true;
+      };
+
+      const candidates = [];
+      const visit = (node) => {
+        if (!node || typeof node !== "object") return;
+        if (String(node.nodeName || "").toUpperCase() === "INPUT") {
+          const attrs = attrMap(node);
+          if (String(attrs.type || "").toLowerCase() === "file" && matchesSelectorHint(attrs)) {
+            candidates.push(node);
+          }
+        }
+        if (Array.isArray(node.children)) {
+          for (const c of node.children) visit(c);
+        }
+        if (Array.isArray(node.shadowRoots)) {
+          for (const sr of node.shadowRoots) visit(sr);
+        }
+        if (node.contentDocument) visit(node.contentDocument);
+      };
+      visit(doc?.root);
+
+      const targetNode = candidates[index];
+      if (targetNode && typeof targetNode.backendNodeId === "number") {
+        backendNodeId = targetNode.backendNodeId;
+        matchedVia = "dom-pierce";
+      }
+    }
+
+    if (!objectId && backendNodeId == null) {
+      throw new Error(
+        `tab.setInputFiles(): no <input type="file"> matched selector ${JSON.stringify(selector)} (index=${index}). ` +
+        `If the page only inserts the file input after a click, inspect the DOM first or pass 'input[type="file"]'.`
+      );
+    }
+
+    const setParams = objectId
+      ? { files: resolvedFiles, objectId }
+      : { files: resolvedFiles, backendNodeId };
+
+    let usedDataTransfer = false;
+    let verifiedFiles = null;
+
+    // Chrome's chrome.debugger extension API blocks DOM.setFileInputFiles ("Not allowed") for local paths;
+    // try native DOM.setFileInputFiles first on raw CDP (or when clearing on non-extension), then fall back to chunked DataTransfer + File injection.
+    const tryNativeSetFiles = this.backend !== "extension" || opts.preferNativeCdp === true;
+    let nativeErr = null;
+    if (tryNativeSetFiles) {
+      try {
+        await this._cdp("DOM.setFileInputFiles", setParams, timeoutMs);
+      } catch (err) {
+        const msg = String(err?.message || err);
+        if (/not allowed|-32000/i.test(msg)) {
+          nativeErr = err;
+        } else {
+          throw err;
+        }
+      }
+    }
+
+    if (!tryNativeSetFiles || nativeErr) {
+      usedDataTransfer = true;
+      let targetObjId = objectId;
+      if (!targetObjId && backendNodeId != null) {
+        const resolved = await this._cdp("DOM.resolveNode", { backendNodeId }, Math.min(8000, timeoutMs));
+        targetObjId = resolved?.object?.objectId || null;
+      }
+      if (!targetObjId) {
+        if (nativeErr) throw nativeErr;
+        throw new Error(`tab.setInputFiles(): unable to resolve target <input type="file"> object for DataTransfer injection.`);
+      }
+
+      const maxBytes = Math.max(1024 * 1024, Number(opts.maxBytes) || 250 * 1024 * 1024);
+      let totalBytes = 0;
+      const fileMetas = resolvedFiles.map((absPath) => {
+        const st = fs.statSync(absPath);
+        totalBytes += st.size;
+        return {
+          absPath,
+          name: path.basename(absPath),
+          size: st.size,
+          mimeType: guessMimeType(absPath),
+          lastModified: Math.round(st.mtimeMs || Date.now())
+        };
+      });
+      if (totalBytes > maxBytes) {
+        throw new Error(
+          `tab.setInputFiles(): total file size (${totalBytes} bytes) exceeds maxBytes (${maxBytes}) for extension DataTransfer injection. Pass a larger { maxBytes } option if needed.`
+        );
+      }
+
+      let stateObjId = null;
+      try {
+        // Create staging holder inside the input's own window realm (handles same-origin iframes cleanly)
+        const stateRes = await this._cdp("Runtime.callFunctionOn", {
+          objectId: targetObjId,
+          functionDeclaration: `function() { return { files: [], cur: null }; }`,
+          returnByValue: false
+        }, Math.min(8000, timeoutMs));
+        stateObjId = stateRes?.result?.objectId;
+        if (!stateObjId) {
+          throw new Error("tab.setInputFiles(): failed to allocate DataTransfer staging state in page.");
+        }
+
+        const CHUNK_BYTES = 3 * 1024 * 1024; // 3 MiB raw -> ~4 MiB base64 (well under 32 MiB WS frame limit)
+        for (const meta of fileMetas) {
+          this._runtime._checkCancel();
+          await this._cdp("Runtime.callFunctionOn", {
+            objectId: stateObjId,
+            functionDeclaration: `function(name, mimeType, lastModified) {
+              this.cur = { name, mimeType, lastModified, chunks: [] };
+            }`,
+            arguments: [{ value: meta.name }, { value: meta.mimeType }, { value: meta.lastModified }],
+            returnByValue: true
+          }, Math.min(8000, timeoutMs));
+
+          const fd = fs.openSync(meta.absPath, "r");
+          try {
+            const buf = Buffer.allocUnsafe(Math.min(CHUNK_BYTES, Math.max(1, meta.size)));
+            let offset = 0;
+            while (offset < meta.size) {
+              this._runtime._checkCancel();
+              const toRead = Math.min(buf.length, meta.size - offset);
+              const bytesRead = fs.readSync(fd, buf, 0, toRead, offset);
+              if (bytesRead <= 0) break;
+              const b64 = buf.subarray(0, bytesRead).toString("base64");
+              await this._cdp("Runtime.callFunctionOn", {
+                objectId: stateObjId,
+                functionDeclaration: `function(b64) {
+                  const bin = atob(b64);
+                  const arr = new Uint8Array(bin.length);
+                  for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+                  this.cur.chunks.push(arr);
+                }`,
+                arguments: [{ value: b64 }],
+                returnByValue: true
+              }, Math.max(15000, timeoutMs));
+              offset += bytesRead;
+            }
+          } finally {
+            fs.closeSync(fd);
+          }
+
+          await this._cdp("Runtime.callFunctionOn", {
+            objectId: stateObjId,
+            functionDeclaration: `function(el) {
+              const win = (el && el.ownerDocument && el.ownerDocument.defaultView) || window;
+              const c = this.cur;
+              const file = new win.File(c.chunks, c.name, { type: c.mimeType, lastModified: c.lastModified });
+              this.files.push(file);
+              this.cur = null;
+              return file.size;
+            }`,
+            arguments: [{ objectId: targetObjId }],
+            returnByValue: true
+          }, Math.min(10000, timeoutMs));
+        }
+
+        const commitRes = await this._cdp("Runtime.callFunctionOn", {
+          objectId: targetObjId,
+          functionDeclaration: `function(state) {
+            const win = (this.ownerDocument && this.ownerDocument.defaultView) || window;
+            const dt = new win.DataTransfer();
+            for (const f of state.files) dt.items.add(f);
+            this.files = dt.files;
+            this.dispatchEvent(new win.Event("input", { bubbles: true, composed: true }));
+            this.dispatchEvent(new win.Event("change", { bubbles: true, composed: true }));
+            return Array.from(this.files || []).map((f) => ({ name: f.name, size: f.size, type: f.type }));
+          }`,
+          arguments: [{ objectId: stateObjId }],
+          returnByValue: true
+        }, Math.min(10000, timeoutMs));
+        if (Array.isArray(commitRes?.result?.value)) {
+          verifiedFiles = commitRes.result.value;
+        }
+      } finally {
+        if (stateObjId) {
+          await this._cdp("Runtime.releaseObject", { objectId: stateObjId }, 3000).catch(() => {});
+        }
+        await this._cdp("Runtime.releaseObject", { objectId: targetObjId }, 3000).catch(() => {});
+      }
+
+      return {
+        ok: true,
+        selector,
+        index,
+        files: resolvedFiles,
+        fileCount: verifiedFiles ? verifiedFiles.length : resolvedFiles.length,
+        fileNames: verifiedFiles ? verifiedFiles.map((f) => f.name) : resolvedFiles.map((f) => path.basename(f)),
+        matchedVia,
+        method: "cdp-datatransfer"
+      };
+    }
+
+    let verifiedNames = null;
+    try {
+      let inspectObjId = objectId;
+      if (!inspectObjId && backendNodeId != null) {
+        const resolved = await this._cdp("DOM.resolveNode", { backendNodeId }, 5000).catch(() => null);
+        inspectObjId = resolved?.object?.objectId || null;
+      }
+      if (inspectObjId) {
+        const dispatchFlag = Boolean(opts.dispatchEvents);
+        const verifyRes = await this._cdp("Runtime.callFunctionOn", {
+          objectId: inspectObjId,
+          functionDeclaration: `function(shouldDispatch) {
+            if (shouldDispatch) {
+              this.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
+              this.dispatchEvent(new Event("change", { bubbles: true, composed: true }));
+            }
+            return Array.from(this.files || []).map((f) => f.name);
+          }`,
+          arguments: [{ value: dispatchFlag }],
+          returnByValue: true
+        }, 5000).catch(() => null);
+        if (Array.isArray(verifyRes?.result?.value)) {
+          verifiedNames = verifyRes.result.value;
+        }
+        await this._cdp("Runtime.releaseObject", { objectId: inspectObjId }, 3000).catch(() => {});
+      }
+    } catch {}
+
+    return {
+      ok: true,
+      selector,
+      index,
+      files: resolvedFiles,
+      fileCount: verifiedNames ? verifiedNames.length : resolvedFiles.length,
+      fileNames: verifiedNames || resolvedFiles.map((f) => path.basename(f)),
+      matchedVia,
+      method: usedDataTransfer ? "cdp-datatransfer" : "cdp-setFileInputFiles"
+    };
+  }
+
   async screenshot({ emit = true, fullPage = false, timeoutMs, allowTabPeek = true, format = "png", quality } = {}) {
     this._runtime._checkCancel();
     if (this._hasCdp()) {
@@ -1579,6 +2010,13 @@ export class BrowserHandle {
     this.name = normalizeBrowserName(browserName);
     this.appName = BROWSER_APP_NAMES[this.name] || appNameForBrowser(this.name);
     this._runtime = runtime;
+  }
+
+  toJSON() {
+    return {
+      name: this.name,
+      appName: this.appName
+    };
   }
 
   async listTabs(opts = {}) {
