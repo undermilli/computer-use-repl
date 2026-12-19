@@ -1499,37 +1499,37 @@ var require_dataType = __commonJS({
       DataType2[DataType2["Wrong"] = 1] = "Wrong";
     })(DataType || (exports.DataType = DataType = {}));
     function getSchemaTypes(schema) {
-      const types2 = getJSONTypes(schema.type);
-      const hasNull = types2.includes("null");
+      const types3 = getJSONTypes(schema.type);
+      const hasNull = types3.includes("null");
       if (hasNull) {
         if (schema.nullable === false)
           throw new Error("type: null contradicts nullable: false");
       } else {
-        if (!types2.length && schema.nullable !== void 0) {
+        if (!types3.length && schema.nullable !== void 0) {
           throw new Error('"nullable" cannot be used without "type"');
         }
         if (schema.nullable === true)
-          types2.push("null");
+          types3.push("null");
       }
-      return types2;
+      return types3;
     }
     exports.getSchemaTypes = getSchemaTypes;
     function getJSONTypes(ts) {
-      const types2 = Array.isArray(ts) ? ts : ts ? [ts] : [];
-      if (types2.every(rules_1.isJSONType))
-        return types2;
-      throw new Error("type must be JSONType or JSONType[]: " + types2.join(","));
+      const types3 = Array.isArray(ts) ? ts : ts ? [ts] : [];
+      if (types3.every(rules_1.isJSONType))
+        return types3;
+      throw new Error("type must be JSONType or JSONType[]: " + types3.join(","));
     }
     exports.getJSONTypes = getJSONTypes;
-    function coerceAndCheckDataType(it, types2) {
+    function coerceAndCheckDataType(it, types3) {
       const { gen, data: data2, opts } = it;
-      const coerceTo = coerceToTypes(types2, opts.coerceTypes);
-      const checkTypes = types2.length > 0 && !(coerceTo.length === 0 && types2.length === 1 && (0, applicability_1.schemaHasRulesForType)(it, types2[0]));
+      const coerceTo = coerceToTypes(types3, opts.coerceTypes);
+      const checkTypes = types3.length > 0 && !(coerceTo.length === 0 && types3.length === 1 && (0, applicability_1.schemaHasRulesForType)(it, types3[0]));
       if (checkTypes) {
-        const wrongType = checkDataTypes(types2, data2, opts.strictNumbers, DataType.Wrong);
+        const wrongType = checkDataTypes(types3, data2, opts.strictNumbers, DataType.Wrong);
         gen.if(wrongType, () => {
           if (coerceTo.length)
-            coerceData(it, types2, coerceTo);
+            coerceData(it, types3, coerceTo);
           else
             reportTypeError(it);
         });
@@ -1538,15 +1538,15 @@ var require_dataType = __commonJS({
     }
     exports.coerceAndCheckDataType = coerceAndCheckDataType;
     var COERCIBLE = /* @__PURE__ */ new Set(["string", "number", "integer", "boolean", "null"]);
-    function coerceToTypes(types2, coerceTypes) {
-      return coerceTypes ? types2.filter((t) => COERCIBLE.has(t) || coerceTypes === "array" && t === "array") : [];
+    function coerceToTypes(types3, coerceTypes) {
+      return coerceTypes ? types3.filter((t) => COERCIBLE.has(t) || coerceTypes === "array" && t === "array") : [];
     }
-    function coerceData(it, types2, coerceTo) {
+    function coerceData(it, types3, coerceTo) {
       const { gen, data: data2, opts } = it;
       const dataType = gen.let("dataType", (0, codegen_1._)`typeof ${data2}`);
       const coerced = gen.let("coerced", (0, codegen_1._)`undefined`);
       if (opts.coerceTypes === "array") {
-        gen.if((0, codegen_1._)`${dataType} == 'object' && Array.isArray(${data2}) && ${data2}.length == 1`, () => gen.assign(data2, (0, codegen_1._)`${data2}[0]`).assign(dataType, (0, codegen_1._)`typeof ${data2}`).if(checkDataTypes(types2, data2, opts.strictNumbers), () => gen.assign(coerced, data2)));
+        gen.if((0, codegen_1._)`${dataType} == 'object' && Array.isArray(${data2}) && ${data2}.length == 1`, () => gen.assign(data2, (0, codegen_1._)`${data2}[0]`).assign(dataType, (0, codegen_1._)`typeof ${data2}`).if(checkDataTypes(types3, data2, opts.strictNumbers), () => gen.assign(coerced, data2)));
       }
       gen.if((0, codegen_1._)`${coerced} !== undefined`);
       for (const t of coerceTo) {
@@ -1622,19 +1622,19 @@ var require_dataType = __commonJS({
         return checkDataType(dataTypes[0], data2, strictNums, correct);
       }
       let cond;
-      const types2 = (0, util_1.toHash)(dataTypes);
-      if (types2.array && types2.object) {
+      const types3 = (0, util_1.toHash)(dataTypes);
+      if (types3.array && types3.object) {
         const notObj = (0, codegen_1._)`typeof ${data2} != "object"`;
-        cond = types2.null ? notObj : (0, codegen_1._)`!${data2} || ${notObj}`;
-        delete types2.null;
-        delete types2.array;
-        delete types2.object;
+        cond = types3.null ? notObj : (0, codegen_1._)`!${data2} || ${notObj}`;
+        delete types3.null;
+        delete types3.array;
+        delete types3.object;
       } else {
         cond = codegen_1.nil;
       }
-      if (types2.number)
-        delete types2.integer;
-      for (const t in types2)
+      if (types3.number)
+        delete types3.integer;
+      for (const t in types3)
         cond = (0, codegen_1.and)(cond, checkDataType(t, data2, strictNums, correct));
       return cond;
     }
@@ -2439,9 +2439,9 @@ var require_validate = __commonJS({
     function typeAndKeywords(it, errsCount) {
       if (it.opts.jtd)
         return schemaKeywords(it, [], false, errsCount);
-      const types2 = (0, dataType_1.getSchemaTypes)(it.schema);
-      const checkedTypes = (0, dataType_1.coerceAndCheckDataType)(it, types2);
-      schemaKeywords(it, types2, !checkedTypes, errsCount);
+      const types3 = (0, dataType_1.getSchemaTypes)(it.schema);
+      const checkedTypes = (0, dataType_1.coerceAndCheckDataType)(it, types3);
+      schemaKeywords(it, types3, !checkedTypes, errsCount);
     }
     function checkRefsAndKeywords(it) {
       const { schema, errSchemaPath, opts, self } = it;
@@ -2491,7 +2491,7 @@ var require_validate = __commonJS({
       if (items instanceof codegen_1.Name)
         gen.assign((0, codegen_1._)`${evaluated}.items`, items);
     }
-    function schemaKeywords(it, types2, typeErrors, errsCount) {
+    function schemaKeywords(it, types3, typeErrors, errsCount) {
       const { gen, schema, data: data2, allErrors, opts, self } = it;
       const { RULES } = self;
       if (schema.$ref && (opts.ignoreKeywordsWithRef || !(0, util_1.schemaHasRulesButRef)(schema, RULES))) {
@@ -2499,7 +2499,7 @@ var require_validate = __commonJS({
         return;
       }
       if (!opts.jtd)
-        checkStrictTypes(it, types2);
+        checkStrictTypes(it, types3);
       gen.block(() => {
         for (const group of RULES.rules)
           groupKeywords(group);
@@ -2511,7 +2511,7 @@ var require_validate = __commonJS({
         if (group.type) {
           gen.if((0, dataType_2.checkDataType)(group.type, data2, opts.strictNumbers));
           iterateKeywords(it, group);
-          if (types2.length === 1 && types2[0] === group.type && typeErrors) {
+          if (types3.length === 1 && types3[0] === group.type && typeErrors) {
             gen.else();
             (0, dataType_2.reportTypeError)(it);
           }
@@ -2535,27 +2535,27 @@ var require_validate = __commonJS({
         }
       });
     }
-    function checkStrictTypes(it, types2) {
+    function checkStrictTypes(it, types3) {
       if (it.schemaEnv.meta || !it.opts.strictTypes)
         return;
-      checkContextTypes(it, types2);
+      checkContextTypes(it, types3);
       if (!it.opts.allowUnionTypes)
-        checkMultipleTypes(it, types2);
+        checkMultipleTypes(it, types3);
       checkKeywordTypes(it, it.dataTypes);
     }
-    function checkContextTypes(it, types2) {
-      if (!types2.length)
+    function checkContextTypes(it, types3) {
+      if (!types3.length)
         return;
       if (!it.dataTypes.length) {
-        it.dataTypes = types2;
+        it.dataTypes = types3;
         return;
       }
-      types2.forEach((t) => {
+      types3.forEach((t) => {
         if (!includesType(it.dataTypes, t)) {
           strictTypesError(it, `type "${t}" not allowed by context "${it.dataTypes.join(",")}"`);
         }
       });
-      narrowSchemaTypes(it, types2);
+      narrowSchemaTypes(it, types3);
     }
     function checkMultipleTypes(it, ts) {
       if (ts.length > 1 && !(ts.length === 2 && ts.includes("null"))) {
@@ -17492,7 +17492,7 @@ function compactTypeUnion(schema) {
   const options = schema.anyOf;
   if (!Array.isArray(options) || options.length === 0 || schema.type !== void 0)
     return;
-  const types2 = [];
+  const types3 = [];
   for (const option of options) {
     if (!option || typeof option !== "object")
       return;
@@ -17504,12 +17504,12 @@ function compactTypeUnion(schema) {
     for (const member of Array.isArray(type) ? type : [type]) {
       if (typeof member !== "string")
         return;
-      if (!types2.includes(member))
-        types2.push(member);
+      if (!types3.includes(member))
+        types3.push(member);
     }
   }
   delete schema.anyOf;
-  schema.type = types2.length === 1 ? types2[0] : types2;
+  schema.type = types3.length === 1 ? types3[0] : types3;
 }
 var FOLDABLE_KEYS = /* @__PURE__ */ new Set(["type", "properties", "required", "additionalProperties"]);
 var UNION_KEYS = ["oneOf", "anyOf"];
@@ -18185,8 +18185,8 @@ function stringifyKeyNames(bySchema, json, visited) {
     if (mapped.some((branch, i) => branch !== branches[i]))
       json = { ...json, [keyword]: mapped };
   }
-  const types2 = Array.isArray(json.type) ? json.type : [json.type];
-  const numericType = !types2.includes("string") && types2.some((t) => t === "number" || t === "integer");
+  const types3 = Array.isArray(json.type) ? json.type : [json.type];
+  const numericType = !types3.includes("string") && types3.some((t) => t === "number" || t === "integer");
   const values = json.enum ?? (json.const !== void 0 ? [json.const] : void 0);
   if (!numericType && !values?.some((v) => typeof v === "number"))
     return json;
@@ -18199,7 +18199,7 @@ function stringifyKeyNames(bySchema, json, visited) {
     return rest;
   rest.type = "string";
   if (!values)
-    rest.pattern = (types2.includes("number") ? number : integer).source;
+    rest.pattern = (types3.includes("number") ? number : integer).source;
   return rest;
 }
 var pendingRecords = /* @__PURE__ */ new WeakMap();
@@ -22904,14 +22904,16 @@ async function glideCursor(x, y, title = "", target = {}) {
   const payload = { cmd: "cursor_move", x, y, title };
   if (target?.windowId) payload.windowId = target.windowId;
   if (target?.pid) payload.pid = target.pid;
-  await sendGuardianCommand(payload, 500);
+  void sendGuardianCommand(payload, 350).catch(() => {
+  });
 }
 async function pulseClick(x, y, title = "", target = {}) {
   if (isOverlayDisabled() || isCursorOverlayDisabled()) return;
   const payload = { cmd: "cursor_click", x, y, title };
   if (target?.windowId) payload.windowId = target.windowId;
   if (target?.pid) payload.pid = target.pid;
-  await sendGuardianCommand(payload, 500);
+  void sendGuardianCommand(payload, 350).catch(() => {
+  });
 }
 async function notifyTurnEnded() {
   await sendGuardianCommand({ cmd: "turn_ended" }, 600);
@@ -22984,7 +22986,7 @@ var DOC_APP = `
 All actions run in **strict background mode by default** (direct ${TREE_TECH} actions first, then \`${BG_INPUT_TECH}\`, with automatic focus-restore guards if an app self-activates during AX/menu/launch/open/save dialogs) so windows are **not** raised and the user's physical mouse cursor/focus are **not** stolen. For multi-window apps, prefer \`await app.selectWindow({ windowTitle })\` or \`await app.menu(path, { windowTitle })\` instead of \`app.focus()\`. Only escalate with \`{ foreground: true }\` (or a **brief** \`cua.withForeground(...)\` for one OS-gated step \u2014 never wrap multi-file loops or \`waitFor\`/\`sleep\`) when an app genuinely ignores background input; previous active focus is restored automatically, and cursor position is restored only if HID mouse input actually moved it.
 
 ## Inspection & Querying
-- \`await app.snapshot({ windowIndex, windowTitle, windowId, sheetOnly: false, maxDepth: 12, maxElements: 450, interactiveOnly: false })\` \u2014 Capture fresh ${TREE_TECH} tree with \`@e1\`, \`@e2\`... refs. On macOS, passing a sheet's \`windowId\` or \`sheetOnly: true\` isolates the attached \`AXSheet\` (e.g. Open/Save panels) so the parent window does not exhaust \`maxElements\`.
+- \`await app.snapshot({ windowIndex, windowTitle, windowId, sheetOnly: false, roles, filter, maxDepth: 12, maxElements: 450, maxVisitedNodes: 3500, budgetMs: 3500, interactiveOnly: false })\` \u2014 Capture fresh ${TREE_TECH} tree with \`@e1\`, \`@e2\`... refs (uses native batch property fetching + visited/soft time budget guards for fast snapshots even on large apps). Pass \`roles\` (e.g. \`["Button", "TextField"]\`, expanded with cross-platform aliases) or \`filter\` to narrow natively; on macOS, passing a sheet's \`windowId\` or \`sheetOnly: true\` isolates the attached \`AXSheet\`.
 - \`app.find(query)\` / \`app.findAll(query)\` \u2014 Filter cached snapshot elements by string, RegExp, or object \`{ role, title, text, description, identifier, interactive, enabled }\`. Returns \`ElementHandle\` (safe to \`JSON.stringify()\`).
 - \`app.element("@e12")\` \u2014 Get an \`ElementHandle\` by ref.
 - \`await app.windows()\` \u2014 List app windows (id, title, bounds, minimized).
@@ -23026,14 +23028,17 @@ Use the \`cua\` browser surface when coordinating native ${OS_LABEL} apps and br
 ## Tab Handle (\`tab\`) \u2014 Zero-Focus Background Input (\`"extension"\` / \`"cdp"\`)
 - Properties: \`tab.id\`, \`tab.browser\`, \`tab.url\`, \`tab.title\`, \`tab.backend\` (\`"extension"\`, \`"cdp"\`, \`"applescript"\`, or \`"window"\`), \`tab.groupId\`
 - \`await tab.detach()\` / \`await tab.group()\` \u2014 Detach Chrome debugger (hides indicator bar) or move tab into the \`CUA\` tab group (extension backend).
-- \`await tab.click(cssSelectorOrViewportXY, { button, count, modifiers })\` \u2014 Zero-focus click via CDP \`Input.dispatchMouseEvent\` (works on **cross-origin iframes** without raising the window or moving the mouse cursor!).
+- \`await tab.snapshot({ maxElements: 120, viewportOnly: false, includeText: false, filter })\` \u2014 **Fast interactive DOM/ARIA snapshot** with \`@t1\`, \`@t2\`... refs (includes open Shadow DOM; prefer over hand-written \`querySelectorAll\` scripts or repeated full screenshots).
+- \`tab.find(query)\` / \`tab.findAll(query)\` \u2014 Filter cached \`tab.snapshot()\` elements by text, RegExp, or \`{ role, tag, text, type, name, inViewport, disabled }\`.
+- \`await tab.waitFor(selectorOrOpts, opts)\` \u2014 **Event-driven \`MutationObserver\` wait** (\`{ selector, text, url, hidden: false, timeoutMs: 10000 }\`). Resolves immediately on DOM/URL change; prefer over \`cua.sleep(1500)\` polling loops.
+- \`await tab.click(selectorOrRefOrXY, { button, count, modifiers })\` \u2014 Zero-focus click via CDP \`Input.dispatchMouseEvent\` (accepts CSS selector, \`"@t1"\` ref, or \`{ x, y }\`; works on **cross-origin iframes** without raising the window or moving the mouse cursor!).
 - \`await tab.doubleClick(target, opts)\` / \`await tab.rightClick(target, opts)\` / \`await tab.move(x, y)\`
-- \`await tab.type(text, { selector, clear: false, submit: false, newlineShift: false })\` \u2014 Zero-focus Unicode typing via CDP \`Input.insertText\` (**never touches OS clipboard** or window focus).
-- \`await tab.setInputFiles(selector, filePathOrArray, { index: 0, maxBytes: 262144000 })\` \u2014 **Preferred for browser file uploads**: attaches local files directly to \`<input type="file">\` (including open/closed shadow DOM & iframes) in background with zero OS file picker dialogs (uses streamed \`DataTransfer\` + \`File\` over the extension bridge, or \`DOM.setFileInputFiles\` on raw CDP). Pass \`[]\` to clear.
+- \`await tab.type(text, { selector, clear: false, submit: false, newlineShift: false })\` \u2014 Zero-focus Unicode typing via CDP \`Input.insertText\` (\`selector\` accepts CSS selector or \`"@t1"\` ref; **never touches OS clipboard** or window focus).
+- \`await tab.setInputFiles(selector, filePathOrArray, { index: 0, maxBytes: 262144000 })\` \u2014 **Preferred for browser file uploads**: attaches local files directly to \`<input type="file">\` (accepts CSS selector or \`"@t1"\` ref; includes open/closed shadow DOM & iframes) in background with zero OS file picker dialogs (uses streamed \`DataTransfer\` + \`File\` over the extension bridge, or \`DOM.setFileInputFiles\` on raw CDP). Pass \`[]\` to clear.
 - \`await tab.press(key, { modifiers, repeat })\` / \`await tab.hotkey("ctrl+a")\` \u2014 Zero-focus key event via CDP \`Input.dispatchKeyEvent\`.
 - \`await tab.scroll(dx, dy, { x, y })\` \u2014 Zero-focus scroll via CDP \`mouseWheel\`.
 - \`await tab.navigate(url)\` \u2014 Navigate to a URL in the background.
-- \`await tab.eval(jsExpression)\` \u2014 Evaluate JavaScript in the page (CDP WebSocket on macOS/Windows, or Apple Events on macOS).
+- \`await tab.eval(jsExprOrFn, ...args)\` (alias \`tab.evaluate\`) \u2014 Evaluate a JS expression string or pass a JS function directly (\`await tab.eval((q) => ..., "hello")\`, avoids string/regex double-escaping bugs!).
 - \`await tab.getText()\` \u2014 Extract visible page text.
 - \`await tab.screenshot({ emit: true, fullPage: false, allowTabPeek: true, format: "png"|"jpeg"|"webp" })\` \u2014 Capture page surface in background (\`fromSurface: true\`). If Chromium stalls compositor frames on an inactive tab (common on Windows), \`allowTabPeek: true\` briefly activates the tab inside its window **without raising/focusing the OS window** and immediately restores the previous active tab. When \`emit: false\`, also returns \`base64\`, \`mimeType\`, and \`bytes\`.
 - \`await tab.close()\` \u2014 Close the tab in the background.
@@ -23046,7 +23051,7 @@ import { execFile, spawn as spawn2 } from "node:child_process";
 import fs4 from "node:fs";
 import os3 from "node:os";
 import path4 from "node:path";
-import { promisify } from "node:util";
+import { promisify, types as types2 } from "node:util";
 
 // extension-bridge.mjs
 import http from "node:http";
@@ -23448,7 +23453,7 @@ function registerAllowedExtensionId(rawId, { port = 19222, version: version3 = "
 }
 
 // extension-bridge.mjs
-var BRIDGE_VERSION = "1.1.11";
+var BRIDGE_VERSION = "1.1.12";
 var WS_MAGIC = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 var MAX_FRAME_BYTES = 32 * 1024 * 1024;
 var DEFAULT_PORT = 19222;
@@ -23715,7 +23720,9 @@ var ExtensionClient = class {
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         this._pending.delete(id);
-        reject(new Error(`Extension RPC timeout calling ${method}`));
+        const err = new Error(`Extension RPC timeout calling ${method}`);
+        err.code = "ERR_RPC_TIMEOUT";
+        reject(err);
       }, timeoutMs);
       this._pending.set(id, { resolve, reject, timer });
       if (!this._sendJson({ id, method, params })) {
@@ -24777,6 +24784,7 @@ function getActivePortStatus() {
   });
 }
 var _windowPeekLocks = /* @__PURE__ */ new Map();
+var _tabInFlightCdp = /* @__PURE__ */ new Map();
 async function withWindowPeekLock(windowKey, fn) {
   const key = String(windowKey ?? "default");
   const prev = _windowPeekLocks.get(key) || Promise.resolve();
@@ -24813,6 +24821,9 @@ var TabHandle = class {
     this._extClient = meta2._extClient || null;
     this._runtime = runtime;
     this._focusEmulated = false;
+    this.elements = [];
+    this._byRef = /* @__PURE__ */ new Map();
+    this._snapshotGeneration = 0;
   }
   toJSON() {
     return {
@@ -24844,7 +24855,45 @@ var TabHandle = class {
   }
   async _cdp(method, params = {}, timeoutMs = 15e3) {
     if (this.backend === "extension" && this._extClient) {
-      return this._extClient.sendRpc("cdp", { tabId: this.tabId, method, params }, timeoutMs);
+      const retryDelays = [150, 300, 500, 800];
+      const deadline = Date.now() + Math.max(1e3, timeoutMs);
+      const key = this.tabId ?? this.id;
+      let attempt = 0;
+      while (true) {
+        this._runtime._checkCancel();
+        const remaining = Math.max(250, deadline - Date.now());
+        const prevCount = _tabInFlightCdp.get(key) || 0;
+        _tabInFlightCdp.set(key, prevCount + 1);
+        let errOut = null;
+        try {
+          return await this._extClient.sendRpc("cdp", { tabId: this.tabId, method, params }, remaining);
+        } catch (err) {
+          errOut = err;
+        } finally {
+          const cur = (_tabInFlightCdp.get(key) || 1) - 1;
+          if (cur <= 0) _tabInFlightCdp.delete(key);
+          else _tabInFlightCdp.set(key, cur);
+        }
+        const msg = String(errOut?.message || errOut);
+        const isEmptyUrlErr = errOut?.code === "ERR_EMPTY_TAB_URL" || /restricted browser URL:\s*\(empty\)/i.test(msg);
+        if (isEmptyUrlErr && attempt < retryDelays.length && Date.now() < deadline) {
+          const waitMs = Math.min(retryDelays[attempt], Math.max(0, deadline - Date.now()));
+          attempt++;
+          if (waitMs > 0) {
+            await new Promise((r) => setTimeout(r, waitMs));
+          }
+          this._runtime._checkCancel();
+          if (Date.now() < deadline) continue;
+        }
+        const isRpcTimeout = errOut?.code === "ERR_RPC_TIMEOUT" || /Extension RPC timeout/i.test(msg);
+        const otherInFlight = (_tabInFlightCdp.get(key) || 0) > 0;
+        if (isRpcTimeout && method !== "Page.captureScreenshot" && !otherInFlight) {
+          this._focusEmulated = false;
+          await this._extClient.sendRpc("detachTab", { tabId: this.tabId }, 2e3).catch(() => {
+          });
+        }
+        throw errOut;
+      }
     }
     if (this._cdpClient) {
       return this._cdpClient.sendToTarget(this.id, method, params, timeoutMs);
@@ -24914,14 +24963,21 @@ var TabHandle = class {
   }
   async navigate(url) {
     this._runtime._checkCancel();
+    const invalidateRefs = () => {
+      this.elements = [];
+      this._byRef.clear();
+      this._snapshotGeneration = 0;
+    };
     if (this.backend === "extension" && this._extClient) {
       await this._extClient.sendRpc("navigateTab", { tabId: this.tabId, url: String(url) }, 1e4);
       this.url = String(url);
+      invalidateRefs();
       return { ok: true, url: this.url, backend: "extension" };
     }
     if (this._hasCdp()) {
       const res = await this._cdp("Page.navigate", { url: String(url) });
       this.url = String(url);
+      invalidateRefs();
       return { ok: true, url: this.url, frameId: res?.frameId, backend: "cdp" };
     }
     if (IS_WINDOWS3 || this.backend === "window") {
@@ -24938,6 +24994,7 @@ var TabHandle = class {
         }
       );
       this.url = String(url);
+      invalidateRefs();
       return { ok: true, url: this.url, backend: "window" };
     }
     const appName = appNameForBrowser(this.browser);
@@ -24945,13 +25002,21 @@ var TabHandle = class {
     const script = `tell application "${appName}" to set URL of tab ${this.tabIndex} of window ${this.windowIndex} to "${esc2}"`;
     await runOsascript(script);
     this.url = String(url);
+    invalidateRefs();
     return { ok: true, url: this.url, backend: "applescript" };
   }
-  async eval(expression) {
+  async eval(expression, ...args) {
     this._runtime._checkCancel();
+    let exprStr;
+    if (typeof expression === "function") {
+      const serializedArgs = args.map((a) => a === void 0 ? "undefined" : JSON.stringify(a)).join(",");
+      exprStr = `(${expression.toString()})(${serializedArgs})`;
+    } else {
+      exprStr = String(expression);
+    }
     if (this._hasCdp()) {
       const res = await this._cdp("Runtime.evaluate", {
-        expression: String(expression),
+        expression: exprStr,
         awaitPromise: true,
         returnByValue: true
       });
@@ -24965,7 +25030,7 @@ var TabHandle = class {
       throw new Error(extensionInstallHint("DOM JavaScript evaluation on Windows"));
     }
     const appName = appNameForBrowser(this.browser);
-    const esc2 = escapeAppleScriptString(expression);
+    const esc2 = escapeAppleScriptString(exprStr);
     const script = this.browser === "safari" ? `tell application "${appName}" to do JavaScript "${esc2}" in tab ${this.tabIndex} of window ${this.windowIndex}` : `tell application "${appName}" to execute tab ${this.tabIndex} of window ${this.windowIndex} javascript "${esc2}"`;
     const out = await runOsascript(script);
     try {
@@ -24974,28 +25039,463 @@ var TabHandle = class {
       return out;
     }
   }
+  async evaluate(expression, ...args) {
+    return this.eval(expression, ...args);
+  }
   async getText() {
     return this.eval("document.body ? document.body.innerText : ''");
+  }
+  async snapshot(opts = {}) {
+    this._runtime._checkCancel();
+    const maxElements = Math.max(10, Math.min(400, Number(opts.maxElements) || 120));
+    const viewportOnly = Boolean(opts.viewportOnly);
+    const includeText = Boolean(opts.includeText);
+    const filterNeedle = typeof opts.filter === "string" ? opts.filter.trim().toLowerCase() : "";
+    const maxSummaryLines = Math.max(10, Number(opts.maxSummaryLines) || 80);
+    const snap = await this.eval((cfg) => {
+      const interactiveSelector = [
+        "button",
+        "a[href]",
+        "input:not([type='hidden'])",
+        "textarea",
+        "select",
+        "summary",
+        "[role='button']",
+        "[role='link']",
+        "[role='textbox']",
+        "[role='searchbox']",
+        "[role='combobox']",
+        "[role='checkbox']",
+        "[role='radio']",
+        "[role='tab']",
+        "[role='menuitem']",
+        "[role='switch']",
+        "[role='option']",
+        "[contenteditable='true']",
+        "[contenteditable='']"
+      ].join(",");
+      const vw = window.innerWidth || document.documentElement.clientWidth || 0;
+      const vh = window.innerHeight || document.documentElement.clientHeight || 0;
+      const store = window.__cuaRefStore && typeof window.__cuaRefStore.nextId === "number" ? window.__cuaRefStore : { nextId: 1, generation: 0, map: /* @__PURE__ */ new Map() };
+      store.generation += 1;
+      const generation = store.generation;
+      store.map = /* @__PURE__ */ new Map();
+      window.__cuaRefStore = store;
+      const seen = /* @__PURE__ */ new Set();
+      const elements = [];
+      let truncated = false;
+      const clean = (s, maxLen = 100) => {
+        const t = String(s || "").replace(/\u200b/g, "").replace(/\s+/g, " ").trim();
+        return t.length > maxLen ? t.slice(0, maxLen) + "\u2026" : t;
+      };
+      const walk = (root) => {
+        if (!root || truncated) return;
+        let nodes = [];
+        try {
+          nodes = root.querySelectorAll(interactiveSelector);
+        } catch {
+        }
+        for (const el of nodes) {
+          if (elements.length >= cfg.maxElements) {
+            truncated = true;
+            return;
+          }
+          if (seen.has(el)) continue;
+          seen.add(el);
+          const r = el.getBoundingClientRect();
+          if (r.width <= 0 || r.height <= 0) continue;
+          const cs = window.getComputedStyle(el);
+          if (cs.display === "none" || cs.visibility === "hidden" || cs.opacity === "0") continue;
+          const inViewport = r.bottom > 0 && r.right > 0 && r.top < vh && r.left < vw;
+          if (cfg.viewportOnly && !inViewport) continue;
+          const tag = el.tagName.toLowerCase();
+          const role = el.getAttribute("role") || (tag === "a" ? "link" : tag === "button" ? "button" : tag === "textarea" ? "textbox" : tag === "select" ? "combobox" : tag === "input" ? el.type || "input" : tag);
+          const ariaLabel = clean(el.getAttribute("aria-label") || el.getAttribute("title") || "", 100);
+          const placeholder = clean(el.getAttribute("placeholder") || "", 80);
+          const text = clean(el.innerText || el.textContent || "", 100);
+          const name = clean(el.getAttribute("name") || el.id || "", 60);
+          const isPwd = tag === "input" && String(el.type || "").toLowerCase() === "password";
+          const val = !isPwd && "value" in el && typeof el.value === "string" ? clean(el.value, 80) : "";
+          if (cfg.filterNeedle) {
+            const hay = `${role} ${tag} ${ariaLabel} ${placeholder} ${text} ${name} ${val}`.toLowerCase();
+            if (!hay.includes(cfg.filterNeedle)) continue;
+          }
+          const ref2 = `@t${store.nextId++}`;
+          store.map.set(ref2, {
+            ref: typeof WeakRef === "function" ? new WeakRef(el) : el,
+            gen: generation
+          });
+          const item = {
+            ref: ref2,
+            generation,
+            tag,
+            role,
+            text,
+            ...ariaLabel && ariaLabel !== text ? { ariaLabel } : {},
+            ...placeholder ? { placeholder } : {},
+            ...val ? { value: val } : {},
+            ...name ? { name } : {},
+            ...tag === "input" ? { type: el.type || "text" } : {},
+            ...el.disabled || el.getAttribute("aria-disabled") === "true" ? { disabled: true } : {},
+            ...typeof el.checked === "boolean" && (el.type === "checkbox" || el.type === "radio") ? { checked: el.checked } : {},
+            inViewport,
+            frame: {
+              x: Math.round(r.left),
+              y: Math.round(r.top),
+              width: Math.round(r.width),
+              height: Math.round(r.height)
+            },
+            center: {
+              x: Math.round(r.left + r.width / 2),
+              y: Math.round(r.top + r.height / 2)
+            }
+          };
+          elements.push(item);
+        }
+        let all = [];
+        try {
+          all = root.querySelectorAll("*");
+        } catch {
+        }
+        for (const el of all) {
+          if (truncated) return;
+          if (el.shadowRoot) walk(el.shadowRoot);
+        }
+      };
+      walk(document);
+      const out = {
+        ok: true,
+        generation,
+        url: location.href,
+        title: document.title || "",
+        viewport: { width: vw, height: vh },
+        elementCount: elements.length,
+        truncated,
+        elements
+      };
+      if (cfg.includeText) {
+        out.pageText = clean(document.body ? document.body.innerText : "", 1500);
+      }
+      return out;
+    }, { maxElements, viewportOnly, includeText, filterNeedle });
+    if (!snap || !snap.ok) {
+      throw new Error("Failed to capture browser tab snapshot.");
+    }
+    this.url = snap.url || this.url;
+    this.title = snap.title || this.title;
+    this._snapshotGeneration = typeof snap.generation === "number" ? snap.generation : 0;
+    this.elements = snap.elements || [];
+    this._byRef.clear();
+    for (const el of this.elements) {
+      this._byRef.set(el.ref, el);
+    }
+    const lines = [
+      `Tab: "${snap.title}" (${snap.url.length > 140 ? snap.url.slice(0, 140) + "\u2026" : snap.url}) viewport=${snap.viewport.width}x${snap.viewport.height}`,
+      `Elements (${snap.elementCount}${snap.truncated ? ", truncated" : ""}):`
+    ];
+    for (const el of this.elements.slice(0, maxSummaryLines)) {
+      const parts = [`  ${el.ref} ${el.role}`];
+      if (el.text) parts.push(`text=${JSON.stringify(el.text)}`);
+      if (el.ariaLabel) parts.push(`label=${JSON.stringify(el.ariaLabel)}`);
+      if (el.placeholder) parts.push(`placeholder=${JSON.stringify(el.placeholder)}`);
+      if (el.value) parts.push(`val=${JSON.stringify(el.value)}`);
+      if (el.disabled) parts.push("[disabled]");
+      if (el.checked !== void 0) parts.push(el.checked ? "[checked]" : "[unchecked]");
+      if (!el.inViewport) parts.push("[offscreen]");
+      parts.push(`(${el.center.x},${el.center.y})`);
+      lines.push(parts.join(" "));
+    }
+    if (this.elements.length > maxSummaryLines) {
+      lines.push(`  ... (${this.elements.length - maxSummaryLines} more in tab.elements; use tab.find(...) or snapshot({ filter }))`);
+    }
+    return {
+      ...snap,
+      summary: lines.join("\n")
+    };
+  }
+  findAll(query) {
+    if (!this.elements.length) return [];
+    const matchText = (el, needle) => {
+      const hay = [el.text, el.ariaLabel, el.placeholder, el.value, el.name, el.role, el.tag].filter(Boolean).join(" ");
+      if (types2.isRegExp(needle)) {
+        if (needle.global || needle.sticky) needle.lastIndex = 0;
+        return needle.test(hay);
+      }
+      return hay.toLowerCase().includes(String(needle).toLowerCase());
+    };
+    if (typeof query === "string" || types2.isRegExp(query)) {
+      return this.elements.filter((el) => matchText(el, query));
+    }
+    if (query && typeof query === "object") {
+      return this.elements.filter((el) => {
+        if (query.role && !String(el.role || "").toLowerCase().includes(String(query.role).toLowerCase())) return false;
+        if (query.tag && String(el.tag || "").toLowerCase() !== String(query.tag).toLowerCase()) return false;
+        if (query.type && String(el.type || "").toLowerCase() !== String(query.type).toLowerCase()) return false;
+        if (query.name && !String(el.name || "").toLowerCase().includes(String(query.name).toLowerCase())) return false;
+        if (query.inViewport !== void 0 && Boolean(el.inViewport) !== Boolean(query.inViewport)) return false;
+        if (query.disabled !== void 0 && Boolean(el.disabled) !== Boolean(query.disabled)) return false;
+        if (query.text && !matchText(el, query.text)) return false;
+        return true;
+      });
+    }
+    return [...this.elements];
+  }
+  find(query) {
+    return this.findAll(query)[0] || null;
+  }
+  async waitFor(targetOrOpts, optsArg = {}) {
+    this._runtime._checkCancel();
+    let opts;
+    if (typeof targetOrOpts === "string") {
+      opts = { ...optsArg, selector: targetOrOpts };
+    } else if (targetOrOpts && typeof targetOrOpts === "object") {
+      opts = { ...targetOrOpts };
+    } else {
+      throw new Error("tab.waitFor() requires a CSS selector string or options object ({ selector, text, url, hidden, timeoutMs }).");
+    }
+    const selector = typeof opts.selector === "string" && opts.selector.trim() ? opts.selector.trim() : null;
+    const text = typeof opts.text === "string" && opts.text.length > 0 ? opts.text : null;
+    const urlSub = typeof opts.url === "string" && opts.url.length > 0 ? opts.url : null;
+    const hidden = Boolean(opts.hidden);
+    const timeoutMs = Math.max(200, Number(opts.timeoutMs) || 1e4);
+    if (!selector && !text && !urlSub) {
+      throw new Error("tab.waitFor() requires at least one of: selector, text, or url.");
+    }
+    const t0 = Date.now();
+    const deadline = t0 + timeoutMs;
+    const syncCheckFn = function(cfg) {
+      if (cfg.selector) {
+        document.querySelector(cfg.selector);
+      }
+      if (cfg.urlSub && !location.href.includes(cfg.urlSub)) return null;
+      if (cfg.selector) {
+        const candidates = [];
+        const seen = /* @__PURE__ */ new Set();
+        const collectDeep = (root) => {
+          if (!root) return;
+          for (const node2 of root.querySelectorAll(cfg.selector)) {
+            if (!seen.has(node2)) {
+              seen.add(node2);
+              candidates.push(node2);
+            }
+          }
+          let all = [];
+          try {
+            all = root.querySelectorAll("*");
+          } catch {
+          }
+          for (const el of all) {
+            if (el.shadowRoot) collectDeep(el.shadowRoot);
+          }
+        };
+        collectDeep(document);
+        let firstVisible = null;
+        for (const el of candidates) {
+          const r = el.getBoundingClientRect();
+          const cs = window.getComputedStyle(el);
+          if (r.width <= 0 || r.height <= 0 || cs.display === "none" || cs.visibility === "hidden" || cs.opacity === "0") {
+            continue;
+          }
+          if (cfg.text) {
+            const t = (el.innerText || el.textContent || "").replace(/\u200b/g, "");
+            if (!t.includes(cfg.text)) continue;
+          }
+          firstVisible = {
+            matched: true,
+            x: Math.round(r.left + r.width / 2),
+            y: Math.round(r.top + r.height / 2),
+            url: location.href
+          };
+          break;
+        }
+        if (cfg.hidden) {
+          return firstVisible ? null : { matched: true, hidden: true, url: location.href };
+        }
+        return firstVisible;
+      }
+      if (cfg.text) {
+        const bodyText = (document.body ? document.body.innerText : "").replace(/\u200b/g, "");
+        const present = bodyText.includes(cfg.text);
+        if (cfg.hidden) return !present ? { matched: true, hidden: true, url: location.href } : null;
+        return present ? { matched: true, url: location.href } : null;
+      }
+      return { matched: true, url: location.href };
+    };
+    if (!this._hasCdp()) {
+      if (this.backend === "applescript") {
+        const cfgPayload = { selector, text, urlSub, hidden };
+        while (Date.now() < deadline) {
+          this._runtime._checkCancel();
+          const hit = await this.eval(syncCheckFn, cfgPayload);
+          if (hit && hit.matched) {
+            if (hit.url) this.url = hit.url;
+            return { ok: true, ...hit, ms: Date.now() - t0 };
+          }
+          const rem = deadline - Date.now();
+          if (rem <= 0) break;
+          await this._runtime.sleep(Math.min(150, rem));
+        }
+        throw new Error(
+          `tab.waitFor() timed out after ${timeoutMs}ms waiting for ${JSON.stringify({ selector, text, url: urlSub, hidden })}`
+        );
+      }
+      throw new Error(extensionInstallHint("tab.waitFor()"));
+    }
+    const isTransientNavError = (msg) => /context was destroyed|cannot find context|inspected target navigated|navigated|execution context|restricted browser URL:\s*\(empty\)/i.test(msg);
+    while (Date.now() < deadline) {
+      this._runtime._checkCancel();
+      const remaining = Math.max(100, deadline - Date.now());
+      const sliceMs = Math.min(remaining, 9e3);
+      if (urlSub && !selector && !text) {
+        try {
+          const urlRes = await this._cdp("Runtime.evaluate", {
+            expression: "location.href",
+            returnByValue: true
+          }, Math.min(remaining + 1e3, 5e3));
+          if (urlRes?.exceptionDetails) {
+            const desc = urlRes.exceptionDetails.exception?.description || urlRes.exceptionDetails.text || "Page JS error";
+            if (!isTransientNavError(desc)) throw new Error(desc);
+          } else {
+            const curUrl = urlRes?.result?.value;
+            if (typeof curUrl === "string" && curUrl.includes(urlSub)) {
+              this.url = curUrl;
+              return { ok: true, matched: "url", url: curUrl, ms: Date.now() - t0 };
+            }
+          }
+        } catch (err) {
+          const msg = String(err?.message || err);
+          if (!isTransientNavError(msg) || Date.now() >= deadline) throw err;
+        }
+        const remAfter = deadline - Date.now();
+        if (remAfter <= 0) break;
+        await this._runtime.sleep(Math.min(150, remAfter));
+        continue;
+      }
+      try {
+        const res = await this._cdp("Runtime.evaluate", {
+          expression: `((cfg) => {
+            const checkNow = ${syncCheckFn.toString()};
+            const immediate = checkNow(cfg);
+            if (immediate) return immediate;
+            return new Promise((resolve, reject) => {
+              let done = false;
+              let obs = null;
+              let poll = null;
+              let timer = null;
+              const finish = (val, err) => {
+                if (done) return;
+                done = true;
+                if (obs) try { obs.disconnect(); } catch {}
+                if (poll) clearInterval(poll);
+                if (timer) clearTimeout(timer);
+                if (err) reject(err);
+                else resolve(val);
+              };
+              const probe = () => {
+                try {
+                  const hit = checkNow(cfg);
+                  if (hit) finish(hit, null);
+                } catch (err) {
+                  finish(null, err);
+                }
+              };
+              try {
+                obs = new MutationObserver(probe);
+                const root = document.documentElement || document.body;
+                if (root) obs.observe(root, { childList: true, subtree: true, attributes: true, characterData: true });
+              } catch {}
+              poll = setInterval(probe, 180);
+              timer = setTimeout(() => finish(null, null), cfg.sliceMs);
+            });
+          })(${JSON.stringify({ selector, text, urlSub, hidden, sliceMs })})`,
+          awaitPromise: true,
+          returnByValue: true
+        }, Math.min(sliceMs + 3500, remaining + 2e3));
+        if (res?.exceptionDetails) {
+          const desc = res.exceptionDetails.exception?.description || res.exceptionDetails.text || "Page JS evaluation error";
+          if (!isTransientNavError(desc) || Date.now() >= deadline) {
+            throw new Error(desc);
+          }
+          await this._runtime.sleep(Math.min(150, Math.max(0, deadline - Date.now())));
+          continue;
+        }
+        if (res?.result?.value?.matched) {
+          const v = res.result.value;
+          if (v.url) this.url = v.url;
+          return { ok: true, ...v, ms: Date.now() - t0 };
+        }
+      } catch (err) {
+        const msg = String(err?.message || err);
+        if (!isTransientNavError(msg) || Date.now() >= deadline) {
+          throw err;
+        }
+        await this._runtime.sleep(Math.min(150, Math.max(0, deadline - Date.now())));
+      }
+    }
+    throw new Error(
+      `tab.waitFor() timed out after ${timeoutMs}ms waiting for ${JSON.stringify({ selector, text, url: urlSub, hidden })}`
+    );
   }
   async _resolveViewportPoint(target) {
     if (target && typeof target === "object" && typeof target.x === "number" && typeof target.y === "number") {
       return { x: target.x, y: target.y };
     }
+    let refStr = null;
+    let expectedGen = null;
+    if (target && typeof target === "object" && typeof target.ref === "string" && /^@t\d+$/.test(target.ref.trim())) {
+      refStr = target.ref.trim();
+      expectedGen = typeof target.generation === "number" ? target.generation : this._snapshotGeneration;
+    } else if (typeof target === "string" && /^@t\d+$/.test(target.trim())) {
+      refStr = target.trim();
+      const cached2 = this._byRef.get(refStr);
+      expectedGen = typeof cached2?.generation === "number" ? cached2.generation : this._snapshotGeneration;
+    }
+    if (refStr) {
+      const rect = await this.eval((ref2, gen) => {
+        const store = window.__cuaRefStore;
+        const entry = store && store.map ? store.map.get(ref2) : null;
+        if (!entry) return { reason: "stale" };
+        if (gen > 0 && entry.gen !== gen) return { reason: "generation_mismatch" };
+        const el = entry.ref && typeof entry.ref.deref === "function" ? entry.ref.deref() : entry.ref;
+        if (!el || !el.isConnected) return { reason: "disconnected" };
+        if (el.disabled || el.getAttribute("aria-disabled") === "true") return { reason: "disabled" };
+        el.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
+        const cs = window.getComputedStyle(el);
+        const r = el.getBoundingClientRect();
+        if (cs.display === "none" || cs.visibility === "hidden" || cs.opacity === "0" || r.width <= 0 || r.height <= 0) {
+          return { reason: "hidden" };
+        }
+        return { x: r.left + r.width / 2, y: r.top + r.height / 2, width: r.width, height: r.height };
+      }, refStr, expectedGen || 0);
+      if (!rect || rect.reason || typeof rect.x !== "number") {
+        const reason = rect?.reason || "stale";
+        throw new Error(`Cannot target tab ref ${refStr} (${reason}). Run await tab.snapshot() again.`);
+      }
+      return { x: rect.x, y: rect.y };
+    }
     if (typeof target === "string") {
-      const selJson = JSON.stringify(target);
+      const trimmed = target.trim();
+      const selJson = JSON.stringify(trimmed);
       const rect = await this.eval(`(() => {
         const el = document.querySelector(${selJson});
         if (!el) return null;
         el.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
+        const cs = window.getComputedStyle(el);
         const r = el.getBoundingClientRect();
+        if (cs.display === "none" || cs.visibility === "hidden" || cs.opacity === "0" || r.width <= 0 || r.height <= 0) {
+          return { hidden: true };
+        }
         return { x: r.left + r.width / 2, y: r.top + r.height / 2, width: r.width, height: r.height };
       })()`);
-      if (!rect || typeof rect.x !== "number") {
+      if (!rect) {
         throw new Error(`No element matched CSS selector: ${target}`);
+      }
+      if (rect.hidden || typeof rect.x !== "number") {
+        throw new Error(`Element matched CSS selector "${target}" is hidden or has zero size.`);
       }
       return { x: rect.x, y: rect.y };
     }
-    throw new Error(`Invalid tab target (expected CSS selector or { x, y } viewport coords): ${JSON.stringify(target)}`);
+    throw new Error(`Invalid tab target (expected CSS selector, @t ref, or { x, y } viewport coords): ${JSON.stringify(target)}`);
   }
   async move(x, y) {
     this._runtime._checkCancel();
@@ -25149,17 +25649,43 @@ var TabHandle = class {
     await this._ensureFocusEmulation();
     if (opts.selector) {
       await this.click(opts.selector);
-      const selJson = JSON.stringify(opts.selector);
-      await this.eval(`(() => {
-        const el = document.querySelector(${selJson});
-        if (!el) return false;
-        const active = document.activeElement;
-        if (active !== el && !el.contains(active) && typeof el.focus === "function") {
-          el.focus({ preventScroll: true });
+      const isObjRef = opts.selector && typeof opts.selector === "object" && typeof opts.selector.ref === "string";
+      const selTarget = isObjRef ? opts.selector.ref.trim() : typeof opts.selector === "string" ? opts.selector.trim() : null;
+      const expectedGen = isObjRef ? typeof opts.selector.generation === "number" ? opts.selector.generation : this._snapshotGeneration : selTarget && /^@t\d+$/.test(selTarget) ? this._byRef.get(selTarget)?.generation ?? this._snapshotGeneration : 0;
+      if (selTarget) {
+        const focusCheck = await this.eval((sel, gen) => {
+          const getDeepActive = () => {
+            let a = document.activeElement;
+            while (a && a.shadowRoot && a.shadowRoot.activeElement) {
+              a = a.shadowRoot.activeElement;
+            }
+            return a;
+          };
+          let el = null;
+          if (/^@t\d+$/.test(sel)) {
+            const store = window.__cuaRefStore;
+            const entry = store && store.map ? store.map.get(sel) : null;
+            if (!entry || gen > 0 && entry.gen !== gen) return { ok: false, reason: "stale" };
+            el = entry.ref && typeof entry.ref.deref === "function" ? entry.ref.deref() : entry.ref;
+          } else {
+            el = document.querySelector(sel);
+          }
+          if (!el || !el.isConnected) return { ok: false, reason: "disconnected" };
+          if (el.disabled || el.getAttribute("aria-disabled") === "true") return { ok: false, reason: "disabled" };
+          let active = getDeepActive();
+          const hasFocus = (a) => Boolean(a && (a === el || el.contains(a)));
+          if (!hasFocus(active) && typeof el.focus === "function") {
+            el.focus({ preventScroll: true });
+            active = getDeepActive();
+          }
+          return hasFocus(active) ? { ok: true } : { ok: false, reason: "focus_failed" };
+        }, selTarget, expectedGen || 0);
+        if (!focusCheck || !focusCheck.ok) {
+          throw new Error(
+            `tab.type(): failed to focus target ${JSON.stringify(selTarget)} (${focusCheck?.reason || "unknown"}) \u2014 aborted before clear/insertText to avoid typing into the wrong element.`
+          );
         }
-        return true;
-      })()`).catch(() => {
-      });
+      }
     }
     if (opts.clear) {
       await this.press("a", { modifiers: [IS_MACOS2 ? "meta" : "ctrl"] });
@@ -25190,14 +25716,25 @@ var TabHandle = class {
       );
     }
     let selector = 'input[type="file"]';
+    let expectedGen = 0;
     let rawFiles = filesArg;
     let opts = optsArg && typeof optsArg === "object" ? optsArg : {};
     if (selectorOrOpts && typeof selectorOrOpts === "object" && !Array.isArray(selectorOrOpts)) {
-      opts = selectorOrOpts;
-      selector = typeof opts.selector === "string" && opts.selector.trim() ? opts.selector.trim() : 'input[type="file"]';
-      rawFiles = opts.files;
+      if (typeof selectorOrOpts.ref === "string" && /^@t\d+$/.test(selectorOrOpts.ref.trim())) {
+        selector = selectorOrOpts.ref.trim();
+        expectedGen = typeof selectorOrOpts.generation === "number" ? selectorOrOpts.generation : this._snapshotGeneration;
+        rawFiles = filesArg;
+      } else {
+        opts = selectorOrOpts;
+        selector = typeof opts.selector === "string" && opts.selector.trim() ? opts.selector.trim() : 'input[type="file"]';
+        rawFiles = opts.files;
+      }
     } else if (typeof selectorOrOpts === "string" && selectorOrOpts.trim()) {
       selector = selectorOrOpts.trim();
+    }
+    const isTabRef = /^@t\d+$/.test(selector);
+    if (isTabRef && !expectedGen) {
+      expectedGen = this._byRef.get(selector)?.generation ?? this._snapshotGeneration;
     }
     if (typeof rawFiles === "string") {
       rawFiles = [rawFiles];
@@ -25248,6 +25785,15 @@ var TabHandle = class {
           found.push(candidate);
         }
       };
+      if (/^@t\\d+$/.test(sel)) {
+        const expectedGen = ${Number(expectedGen) || 0};
+        const store = window.__cuaRefStore;
+        const entry = store && store.map ? store.map.get(sel) : null;
+        if (!entry || (expectedGen > 0 && entry.gen !== expectedGen)) return null;
+        const refEl = entry.ref && typeof entry.ref.deref === "function" ? entry.ref.deref() : entry.ref;
+        if (refEl && refEl.isConnected) addIfFileInput(refEl);
+        return found[0] || null;
+      }
       const walk = (root) => {
         if (!root) return;
         try {
@@ -25280,12 +25826,23 @@ var TabHandle = class {
         returnByValue: false,
         awaitPromise: false
       }, timeoutMs);
-      if (evalRes?.result?.objectId && evalRes.result.subtype !== "null") {
+      if (evalRes?.exceptionDetails) {
+        const desc = evalRes.exceptionDetails.exception?.description || evalRes.exceptionDetails.text || "DOM lookup error";
+        if (isTabRef) {
+          throw new Error(`tab.setInputFiles(): failed to resolve tab ref ${selector}: ${desc}`);
+        }
+      } else if (evalRes?.result?.objectId && evalRes.result.subtype === "node") {
         objectId = evalRes.result.objectId;
       }
-    } catch {
+    } catch (err) {
+      if (isTabRef) throw err;
     }
-    if (!objectId) {
+    if (isTabRef && !objectId) {
+      throw new Error(
+        `tab.setInputFiles(): tab ref ${selector} is stale, disconnected, or not a <input type="file"> element. Run await tab.snapshot() again.`
+      );
+    }
+    if (!isTabRef && !objectId) {
       const doc = await this._cdp("DOM.getDocument", { depth: -1, pierce: true }, timeoutMs);
       const attrMap = (node2) => {
         const map = {};
@@ -25537,7 +26094,7 @@ var TabHandle = class {
       };
       const totalTimeout = Math.max(4e3, Number(timeoutMs) || 15e3);
       const canPeek = this.backend === "extension" && Boolean(this._extClient) && allowTabPeek !== false && this.tabId !== null;
-      const bgGraceMs = canPeek ? Math.min(4500, Math.max(1500, Math.floor(totalTimeout * 0.4))) : totalTimeout;
+      const bgGraceMs = canPeek ? Math.min(1800, Math.max(900, Math.floor(totalTimeout * 0.2))) : totalTimeout;
       let res = null;
       let method = "cdp-background";
       if (!canPeek) {
@@ -26026,7 +26583,7 @@ function callHelper(subcmd, payload = {}, timeoutMs = 2e4, callOpts = {}) {
     child.stdin.end();
   });
 }
-function formatSnapshotSummary(snap, maxLines = 120) {
+function formatSnapshotSummary(snap, maxLines = 80) {
   const header = `App: ${snap.appName} (pid=${snap.pid}, bundle=${snap.bundleId || "n/a"}, active=${snap.active})`;
   const winLines = (snap.windows || []).map((w) => {
     const f = w.frame ? `${w.frame.x},${w.frame.y} ${w.frame.width}x${w.frame.height}` : "n/a";
@@ -26149,6 +26706,24 @@ var ROLE_ALIASES = {
   text: ["text", "axstatictext"],
   statictext: ["text", "axstatictext"]
 };
+function expandRoleFilters(roles) {
+  if (!Array.isArray(roles) || roles.length === 0) return [];
+  const expanded = /* @__PURE__ */ new Set();
+  for (const raw of roles) {
+    const clean = String(raw || "").trim();
+    if (!clean) continue;
+    const lower = clean.toLowerCase();
+    const base = lower.replace(/^ax/, "");
+    expanded.add(clean);
+    expanded.add(base);
+    expanded.add(`ax${base}`);
+    const aliases = ROLE_ALIASES[base];
+    if (aliases) {
+      for (const a of aliases) expanded.add(a);
+    }
+  }
+  return [...expanded];
+}
 function matchesRole(elementRole, queryRole) {
   const role = String(elementRole || "").toLowerCase();
   const want = String(queryRole || "").toLowerCase();
@@ -26365,15 +26940,20 @@ var AppHandle = class {
   async snapshot(opts = {}) {
     this._assertAllowed();
     const t0 = Date.now();
+    const expandedRoles = expandRoleFilters(opts.roles);
     const snap = await callHelper("snapshot", {
       pid: this.pid,
       maxDepth: opts.maxDepth ?? 12,
       maxElements: opts.maxElements ?? 450,
+      maxVisitedNodes: opts.maxVisitedNodes ?? 3500,
+      budgetMs: opts.budgetMs ?? 3500,
       interactiveOnly: opts.interactiveOnly ?? false,
       windowIndex: opts.windowIndex,
       windowTitle: opts.windowTitle,
       windowId: opts.windowId,
-      sheetOnly: Boolean(opts.sheetOnly)
+      sheetOnly: Boolean(opts.sheetOnly),
+      ...expandedRoles.length ? { roles: expandedRoles } : {},
+      ...typeof opts.filter === "string" && opts.filter.trim() ? { filter: opts.filter.trim() } : {}
     });
     if (!snap.ok) {
       throw new Error(snap.error || "Failed to capture accessibility snapshot");
@@ -26388,11 +26968,20 @@ var AppHandle = class {
       this._byRef.set(h.ref, h);
       return h;
     });
-    appendHistory({ app: this.name, pid: this.pid, action: "snapshot", elementCount: snap.elementCount, ms: Date.now() - t0, ok: true });
+    appendHistory({
+      app: this.name,
+      pid: this.pid,
+      action: "snapshot",
+      elementCount: snap.elementCount,
+      ...typeof snap.visitedCount === "number" ? { visitedCount: snap.visitedCount } : {},
+      ...snap.truncationReason ? { truncationReason: snap.truncationReason } : {},
+      ms: Date.now() - t0,
+      ok: true
+    });
     return {
       ...snap,
       elements: this.elements,
-      summary: formatSnapshotSummary(snap, opts.maxSummaryLines ?? 120)
+      summary: formatSnapshotSummary(snap, opts.maxSummaryLines ?? 80)
     };
   }
   element(ref2) {
@@ -26713,9 +27302,9 @@ var AppHandle = class {
           const prevClip = await this._runtime.clipboard.read();
           try {
             await this._runtime.clipboard.write(str);
-            await this._runtime.sleep(60);
+            await this._runtime.sleep(35);
             const pasteRes = await callHelper("input", { op: "key", key: "v", modifiers: [PRIMARY_MODIFIER], ...targetPayload });
-            await this._runtime.sleep(120);
+            await this._runtime.sleep(75);
             if (opts.submit) {
               await callHelper("input", { op: "key", key: "enter", ...targetPayload });
             }
@@ -26898,6 +27487,7 @@ var AppHandle = class {
   }
   async ocr(opts = {}) {
     this._assertAllowed();
+    const t0 = Date.now();
     const level = opts.fast ? "fast" : String(opts.level || "accurate").toLowerCase();
     const ocrTimeoutMs = Math.max(5e3, Number(opts.timeoutMs) || 45e3);
     const shot = await this.screenshot({
@@ -26919,6 +27509,7 @@ var AppHandle = class {
     }
     const ocrRes = await callHelper("ocr", ocrPayload, ocrTimeoutMs);
     if (!ocrRes.ok) throw new Error(ocrRes.error || "OCR failed");
+    appendHistory({ app: this.name, action: "ocr", level: ocrRes.level || level, count: ocrRes.count, ms: Date.now() - t0, ok: true });
     return {
       ok: true,
       windowTitle: shot.windowTitle,
@@ -27224,7 +27815,8 @@ var CuaRuntime = class {
       lines.push("", `Browser Tabs (${browserTabs.length}):`);
       for (const t of browserTabs.slice(0, 30)) {
         const grp = t.groupId >= 0 ? ` [grp=${t.groupId}]` : "";
-        lines.push(`- [${t.browser}/${t.backend}] id=${t.id}${grp} "${t.title}" (${t.url})`);
+        const shortUrl = t.url && t.url.length > 140 ? t.url.slice(0, 140) + "\u2026" : t.url || "";
+        lines.push(`- [${t.browser}/${t.backend}] id=${t.id}${grp} "${t.title}" (${shortUrl})`);
       }
     }
     if (extStatus.connectedBrowsers.length > 0) {
@@ -27306,7 +27898,7 @@ var CuaRuntime = class {
     }
     if (opts.snapshot !== false && st.accessibilityTrusted) {
       try {
-        const snap = await handle.snapshot({ maxSummaryLines: 90 });
+        const snap = await handle.snapshot({ maxSummaryLines: 50 });
         if (!opts.quiet) outBlocks.push(snap.summary);
       } catch (err) {
         if (!opts.quiet) outBlocks.push(`Attached to ${handle.name} (pid=${handle.pid}), initial snapshot warning: ${err.message}`);
@@ -27412,7 +28004,8 @@ var CuaRuntime = class {
     }
     out.push(`Browser: ${handle.appName} (${tabs.length} tabs)`);
     for (const t of tabs.slice(0, 20)) {
-      out.push(`- [${t.backend}] id=${t.id} "${t.title}" (${t.url})`);
+      const shortUrl = t.url && t.url.length > 140 ? t.url.slice(0, 140) + "\u2026" : t.url || "";
+      out.push(`- [${t.backend}] id=${t.id} "${t.title}" (${shortUrl})`);
     }
     const extConnected = tabs.some((t) => t.backend === "extension");
     const fallbackBackend = extConnected ? "extension" : tabs.find((t) => t.backend)?.backend || "none";
@@ -27738,7 +28331,7 @@ Use \`nodeRepl.write(value)\` to emit extra text and \`await nodeRepl.emitImage(
 If context was compacted mid-task, call \`await cua.rewriteDocumentation()\`.
 For required manual user steps (login, 2FA, CAPTCHA, payment), call \`await cua.requestTakeover(reason)\` and wait for the user.`;
 var server = new Server(
-  { name: "computer-use-repl", version: "1.1.11" },
+  { name: "computer-use-repl", version: "1.1.12" },
   { capabilities: { tools: {} } }
 );
 startExtensionBridge();

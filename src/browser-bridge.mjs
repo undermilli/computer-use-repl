@@ -2,7 +2,7 @@ import { execFile, spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { promisify } from "node:util";
+import { promisify, types } from "node:util";
 import {
   OFFICIAL_EXTENSION_ID,
   EXTENSION_STORE_URL,
@@ -1042,6 +1042,7 @@ export function getActivePortStatus() {
 }
 
 const _windowPeekLocks = new Map();
+const _tabInFlightCdp = new Map(); // tabId -> active CDP call count
 async function withWindowPeekLock(windowKey, fn) {
   const key = String(windowKey ?? "default");
   const prev = _windowPeekLocks.get(key) || Promise.resolve();
@@ -1077,6 +1078,9 @@ export class TabHandle {
     this._extClient = meta._extClient || null;
     this._runtime = runtime;
     this._focusEmulated = false;
+    this.elements = [];
+    this._byRef = new Map();
+    this._snapshotGeneration = 0;
   }
 
   toJSON() {
@@ -1112,7 +1116,49 @@ export class TabHandle {
 
   async _cdp(method, params = {}, timeoutMs = 15000) {
     if (this.backend === "extension" && this._extClient) {
-      return this._extClient.sendRpc("cdp", { tabId: this.tabId, method, params }, timeoutMs);
+      const retryDelays = [150, 300, 500, 800];
+      const deadline = Date.now() + Math.max(1000, timeoutMs);
+      const key = this.tabId ?? this.id;
+      let attempt = 0;
+      while (true) {
+        this._runtime._checkCancel();
+        const remaining = Math.max(250, deadline - Date.now());
+        const prevCount = _tabInFlightCdp.get(key) || 0;
+        _tabInFlightCdp.set(key, prevCount + 1);
+        let errOut = null;
+        try {
+          return await this._extClient.sendRpc("cdp", { tabId: this.tabId, method, params }, remaining);
+        } catch (err) {
+          errOut = err;
+        } finally {
+          const cur = (_tabInFlightCdp.get(key) || 1) - 1;
+          if (cur <= 0) _tabInFlightCdp.delete(key);
+          else _tabInFlightCdp.set(key, cur);
+        }
+
+        const msg = String(errOut?.message || errOut);
+        const isEmptyUrlErr =
+          errOut?.code === "ERR_EMPTY_TAB_URL" || /restricted browser URL:\s*\(empty\)/i.test(msg);
+        if (isEmptyUrlErr && attempt < retryDelays.length && Date.now() < deadline) {
+          const waitMs = Math.min(retryDelays[attempt], Math.max(0, deadline - Date.now()));
+          attempt++;
+          if (waitMs > 0) {
+            await new Promise((r) => setTimeout(r, waitMs));
+          }
+          this._runtime._checkCancel();
+          if (Date.now() < deadline) continue;
+        }
+
+        // Only detach on genuine RPC timeout when NO other CDP command is still in flight on this tab
+        // (avoids tearing down concurrent Page.captureScreenshot / setInputFiles calls).
+        const isRpcTimeout = errOut?.code === "ERR_RPC_TIMEOUT" || /Extension RPC timeout/i.test(msg);
+        const otherInFlight = (_tabInFlightCdp.get(key) || 0) > 0;
+        if (isRpcTimeout && method !== "Page.captureScreenshot" && !otherInFlight) {
+          this._focusEmulated = false;
+          await this._extClient.sendRpc("detachTab", { tabId: this.tabId }, 2000).catch(() => {});
+        }
+        throw errOut;
+      }
     }
     if (this._cdpClient) {
       return this._cdpClient.sendToTarget(this.id, method, params, timeoutMs);
@@ -1191,14 +1237,21 @@ export class TabHandle {
 
   async navigate(url) {
     this._runtime._checkCancel();
+    const invalidateRefs = () => {
+      this.elements = [];
+      this._byRef.clear();
+      this._snapshotGeneration = 0;
+    };
     if (this.backend === "extension" && this._extClient) {
       await this._extClient.sendRpc("navigateTab", { tabId: this.tabId, url: String(url) }, 10000);
       this.url = String(url);
+      invalidateRefs();
       return { ok: true, url: this.url, backend: "extension" };
     }
     if (this._hasCdp()) {
       const res = await this._cdp("Page.navigate", { url: String(url) });
       this.url = String(url);
+      invalidateRefs();
       return { ok: true, url: this.url, frameId: res?.frameId, backend: "cdp" };
     }
     if (IS_WINDOWS || this.backend === "window") {
@@ -1215,6 +1268,7 @@ export class TabHandle {
         }
       );
       this.url = String(url);
+      invalidateRefs();
       return { ok: true, url: this.url, backend: "window" };
     }
     const appName = appNameForBrowser(this.browser);
@@ -1222,14 +1276,22 @@ export class TabHandle {
     const script = `tell application "${appName}" to set URL of tab ${this.tabIndex} of window ${this.windowIndex} to "${esc}"`;
     await runOsascript(script);
     this.url = String(url);
+    invalidateRefs();
     return { ok: true, url: this.url, backend: "applescript" };
   }
 
-  async eval(expression) {
+  async eval(expression, ...args) {
     this._runtime._checkCancel();
+    let exprStr;
+    if (typeof expression === "function") {
+      const serializedArgs = args.map((a) => (a === undefined ? "undefined" : JSON.stringify(a))).join(",");
+      exprStr = `(${expression.toString()})(${serializedArgs})`;
+    } else {
+      exprStr = String(expression);
+    }
     if (this._hasCdp()) {
       const res = await this._cdp("Runtime.evaluate", {
-        expression: String(expression),
+        expression: exprStr,
         awaitPromise: true,
         returnByValue: true
       });
@@ -1243,7 +1305,7 @@ export class TabHandle {
       throw new Error(extensionInstallHint("DOM JavaScript evaluation on Windows"));
     }
     const appName = appNameForBrowser(this.browser);
-    const esc = escapeAppleScriptString(expression);
+    const esc = escapeAppleScriptString(exprStr);
     const script =
       this.browser === "safari"
         ? `tell application "${appName}" to do JavaScript "${esc}" in tab ${this.tabIndex} of window ${this.windowIndex}`
@@ -1256,29 +1318,496 @@ export class TabHandle {
     }
   }
 
+  async evaluate(expression, ...args) {
+    return this.eval(expression, ...args);
+  }
+
   async getText() {
     return this.eval("document.body ? document.body.innerText : ''");
+  }
+
+  async snapshot(opts = {}) {
+    this._runtime._checkCancel();
+    const maxElements = Math.max(10, Math.min(400, Number(opts.maxElements) || 120));
+    const viewportOnly = Boolean(opts.viewportOnly);
+    const includeText = Boolean(opts.includeText);
+    const filterNeedle = typeof opts.filter === "string" ? opts.filter.trim().toLowerCase() : "";
+    const maxSummaryLines = Math.max(10, Number(opts.maxSummaryLines) || 80);
+
+    const snap = await this.eval((cfg) => {
+      const interactiveSelector = [
+        "button",
+        "a[href]",
+        "input:not([type='hidden'])",
+        "textarea",
+        "select",
+        "summary",
+        "[role='button']",
+        "[role='link']",
+        "[role='textbox']",
+        "[role='searchbox']",
+        "[role='combobox']",
+        "[role='checkbox']",
+        "[role='radio']",
+        "[role='tab']",
+        "[role='menuitem']",
+        "[role='switch']",
+        "[role='option']",
+        "[contenteditable='true']",
+        "[contenteditable='']"
+      ].join(",");
+
+      const vw = window.innerWidth || document.documentElement.clientWidth || 0;
+      const vh = window.innerHeight || document.documentElement.clientHeight || 0;
+      // Monotonic per-document ref IDs + generation so re-snapshotting NEVER reassigns an old @tN to a different element
+      const store = window.__cuaRefStore && typeof window.__cuaRefStore.nextId === "number"
+        ? window.__cuaRefStore
+        : { nextId: 1, generation: 0, map: new Map() };
+      store.generation += 1;
+      const generation = store.generation;
+      store.map = new Map();
+      window.__cuaRefStore = store;
+      const seen = new Set();
+      const elements = [];
+      let truncated = false;
+
+      const clean = (s, maxLen = 100) => {
+        const t = String(s || "").replace(/\u200b/g, "").replace(/\s+/g, " ").trim();
+        return t.length > maxLen ? t.slice(0, maxLen) + "…" : t;
+      };
+
+      const walk = (root) => {
+        if (!root || truncated) return;
+        let nodes = [];
+        try {
+          nodes = root.querySelectorAll(interactiveSelector);
+        } catch {}
+        for (const el of nodes) {
+          if (elements.length >= cfg.maxElements) {
+            truncated = true;
+            return;
+          }
+          if (seen.has(el)) continue;
+          seen.add(el);
+          const r = el.getBoundingClientRect();
+          if (r.width <= 0 || r.height <= 0) continue;
+          const cs = window.getComputedStyle(el);
+          if (cs.display === "none" || cs.visibility === "hidden" || cs.opacity === "0") continue;
+          const inViewport = r.bottom > 0 && r.right > 0 && r.top < vh && r.left < vw;
+          if (cfg.viewportOnly && !inViewport) continue;
+
+          const tag = el.tagName.toLowerCase();
+          const role = el.getAttribute("role") || (tag === "a" ? "link" : tag === "button" ? "button" : tag === "textarea" ? "textbox" : tag === "select" ? "combobox" : tag === "input" ? (el.type || "input") : tag);
+          const ariaLabel = clean(el.getAttribute("aria-label") || el.getAttribute("title") || "", 100);
+          const placeholder = clean(el.getAttribute("placeholder") || "", 80);
+          const text = clean(el.innerText || el.textContent || "", 100);
+          const name = clean(el.getAttribute("name") || el.id || "", 60);
+          const isPwd = tag === "input" && String(el.type || "").toLowerCase() === "password";
+          const val = !isPwd && ("value" in el) && typeof el.value === "string" ? clean(el.value, 80) : "";
+
+          if (cfg.filterNeedle) {
+            const hay = `${role} ${tag} ${ariaLabel} ${placeholder} ${text} ${name} ${val}`.toLowerCase();
+            if (!hay.includes(cfg.filterNeedle)) continue;
+          }
+
+          const ref = `@t${store.nextId++}`;
+          store.map.set(ref, {
+            ref: typeof WeakRef === "function" ? new WeakRef(el) : el,
+            gen: generation
+          });
+          const item = {
+            ref,
+            generation,
+            tag,
+            role,
+            text,
+            ...(ariaLabel && ariaLabel !== text ? { ariaLabel } : {}),
+            ...(placeholder ? { placeholder } : {}),
+            ...(val ? { value: val } : {}),
+            ...(name ? { name } : {}),
+            ...(tag === "input" ? { type: el.type || "text" } : {}),
+            ...(el.disabled || el.getAttribute("aria-disabled") === "true" ? { disabled: true } : {}),
+            ...(typeof el.checked === "boolean" && (el.type === "checkbox" || el.type === "radio") ? { checked: el.checked } : {}),
+            inViewport,
+            frame: {
+              x: Math.round(r.left),
+              y: Math.round(r.top),
+              width: Math.round(r.width),
+              height: Math.round(r.height)
+            },
+            center: {
+              x: Math.round(r.left + r.width / 2),
+              y: Math.round(r.top + r.height / 2)
+            }
+          };
+          elements.push(item);
+        }
+
+        // Recurse open shadow roots (skip deep full-page scan if already full)
+        let all = [];
+        try {
+          all = root.querySelectorAll("*");
+        } catch {}
+        for (const el of all) {
+          if (truncated) return;
+          if (el.shadowRoot) walk(el.shadowRoot);
+        }
+      };
+
+      walk(document);
+      const out = {
+        ok: true,
+        generation,
+        url: location.href,
+        title: document.title || "",
+        viewport: { width: vw, height: vh },
+        elementCount: elements.length,
+        truncated,
+        elements
+      };
+      if (cfg.includeText) {
+        out.pageText = clean(document.body ? document.body.innerText : "", 1500);
+      }
+      return out;
+    }, { maxElements, viewportOnly, includeText, filterNeedle });
+
+    if (!snap || !snap.ok) {
+      throw new Error("Failed to capture browser tab snapshot.");
+    }
+    this.url = snap.url || this.url;
+    this.title = snap.title || this.title;
+    this._snapshotGeneration = typeof snap.generation === "number" ? snap.generation : 0;
+    this.elements = snap.elements || [];
+    this._byRef.clear();
+    for (const el of this.elements) {
+      this._byRef.set(el.ref, el);
+    }
+
+    const lines = [
+      `Tab: "${snap.title}" (${snap.url.length > 140 ? snap.url.slice(0, 140) + "…" : snap.url}) viewport=${snap.viewport.width}x${snap.viewport.height}`,
+      `Elements (${snap.elementCount}${snap.truncated ? ", truncated" : ""}):`
+    ];
+    for (const el of this.elements.slice(0, maxSummaryLines)) {
+      const parts = [`  ${el.ref} ${el.role}`];
+      if (el.text) parts.push(`text=${JSON.stringify(el.text)}`);
+      if (el.ariaLabel) parts.push(`label=${JSON.stringify(el.ariaLabel)}`);
+      if (el.placeholder) parts.push(`placeholder=${JSON.stringify(el.placeholder)}`);
+      if (el.value) parts.push(`val=${JSON.stringify(el.value)}`);
+      if (el.disabled) parts.push("[disabled]");
+      if (el.checked !== undefined) parts.push(el.checked ? "[checked]" : "[unchecked]");
+      if (!el.inViewport) parts.push("[offscreen]");
+      parts.push(`(${el.center.x},${el.center.y})`);
+      lines.push(parts.join(" "));
+    }
+    if (this.elements.length > maxSummaryLines) {
+      lines.push(`  ... (${this.elements.length - maxSummaryLines} more in tab.elements; use tab.find(...) or snapshot({ filter }))`);
+    }
+    return {
+      ...snap,
+      summary: lines.join("\n")
+    };
+  }
+
+  findAll(query) {
+    if (!this.elements.length) return [];
+    const matchText = (el, needle) => {
+      const hay = [el.text, el.ariaLabel, el.placeholder, el.value, el.name, el.role, el.tag]
+        .filter(Boolean)
+        .join(" ");
+      if (types.isRegExp(needle)) {
+        if (needle.global || needle.sticky) needle.lastIndex = 0;
+        return needle.test(hay);
+      }
+      return hay.toLowerCase().includes(String(needle).toLowerCase());
+    };
+    if (typeof query === "string" || types.isRegExp(query)) {
+      return this.elements.filter((el) => matchText(el, query));
+    }
+    if (query && typeof query === "object") {
+      return this.elements.filter((el) => {
+        if (query.role && !String(el.role || "").toLowerCase().includes(String(query.role).toLowerCase())) return false;
+        if (query.tag && String(el.tag || "").toLowerCase() !== String(query.tag).toLowerCase()) return false;
+        if (query.type && String(el.type || "").toLowerCase() !== String(query.type).toLowerCase()) return false;
+        if (query.name && !String(el.name || "").toLowerCase().includes(String(query.name).toLowerCase())) return false;
+        if (query.inViewport !== undefined && Boolean(el.inViewport) !== Boolean(query.inViewport)) return false;
+        if (query.disabled !== undefined && Boolean(el.disabled) !== Boolean(query.disabled)) return false;
+        if (query.text && !matchText(el, query.text)) return false;
+        return true;
+      });
+    }
+    return [...this.elements];
+  }
+
+  find(query) {
+    return this.findAll(query)[0] || null;
+  }
+
+  async waitFor(targetOrOpts, optsArg = {}) {
+    this._runtime._checkCancel();
+    let opts;
+    if (typeof targetOrOpts === "string") {
+      opts = { ...optsArg, selector: targetOrOpts };
+    } else if (targetOrOpts && typeof targetOrOpts === "object") {
+      opts = { ...targetOrOpts };
+    } else {
+      throw new Error('tab.waitFor() requires a CSS selector string or options object ({ selector, text, url, hidden, timeoutMs }).');
+    }
+
+    const selector = typeof opts.selector === "string" && opts.selector.trim() ? opts.selector.trim() : null;
+    const text = typeof opts.text === "string" && opts.text.length > 0 ? opts.text : null;
+    const urlSub = typeof opts.url === "string" && opts.url.length > 0 ? opts.url : null;
+    const hidden = Boolean(opts.hidden);
+    const timeoutMs = Math.max(200, Number(opts.timeoutMs) || 10000);
+    if (!selector && !text && !urlSub) {
+      throw new Error("tab.waitFor() requires at least one of: selector, text, or url.");
+    }
+
+    const t0 = Date.now();
+    const deadline = t0 + timeoutMs;
+
+    const syncCheckFn = function(cfg) {
+      if (cfg.selector) {
+        // Validate CSS selector syntax up front so invalid selectors throw immediately instead of matching hidden:true
+        document.querySelector(cfg.selector);
+      }
+      if (cfg.urlSub && !location.href.includes(cfg.urlSub)) return null;
+      if (cfg.selector) {
+        const candidates = [];
+        const seen = new Set();
+        const collectDeep = (root) => {
+          if (!root) return;
+          for (const node of root.querySelectorAll(cfg.selector)) {
+            if (!seen.has(node)) {
+              seen.add(node);
+              candidates.push(node);
+            }
+          }
+          let all = [];
+          try { all = root.querySelectorAll("*"); } catch {}
+          for (const el of all) {
+            if (el.shadowRoot) collectDeep(el.shadowRoot);
+          }
+        };
+        collectDeep(document);
+
+        let firstVisible = null;
+        for (const el of candidates) {
+          const r = el.getBoundingClientRect();
+          const cs = window.getComputedStyle(el);
+          if (r.width <= 0 || r.height <= 0 || cs.display === "none" || cs.visibility === "hidden" || cs.opacity === "0") {
+            continue;
+          }
+          if (cfg.text) {
+            const t = (el.innerText || el.textContent || "").replace(/\u200b/g, "");
+            if (!t.includes(cfg.text)) continue;
+          }
+          firstVisible = {
+            matched: true,
+            x: Math.round(r.left + r.width / 2),
+            y: Math.round(r.top + r.height / 2),
+            url: location.href
+          };
+          break;
+        }
+        if (cfg.hidden) {
+          return firstVisible ? null : { matched: true, hidden: true, url: location.href };
+        }
+        return firstVisible;
+      }
+      if (cfg.text) {
+        const bodyText = (document.body ? document.body.innerText : "").replace(/\u200b/g, "");
+        const present = bodyText.includes(cfg.text);
+        if (cfg.hidden) return !present ? { matched: true, hidden: true, url: location.href } : null;
+        return present ? { matched: true, url: location.href } : null;
+      }
+      return { matched: true, url: location.href };
+    };
+
+    if (!this._hasCdp()) {
+      if (this.backend === "applescript") {
+        const cfgPayload = { selector, text, urlSub, hidden };
+        while (Date.now() < deadline) {
+          this._runtime._checkCancel();
+          const hit = await this.eval(syncCheckFn, cfgPayload);
+          if (hit && hit.matched) {
+            if (hit.url) this.url = hit.url;
+            return { ok: true, ...hit, ms: Date.now() - t0 };
+          }
+          const rem = deadline - Date.now();
+          if (rem <= 0) break;
+          await this._runtime.sleep(Math.min(150, rem));
+        }
+        throw new Error(
+          `tab.waitFor() timed out after ${timeoutMs}ms waiting for ${JSON.stringify({ selector, text, url: urlSub, hidden })}`
+        );
+      }
+      throw new Error(extensionInstallHint("tab.waitFor()"));
+    }
+
+    const isTransientNavError = (msg) =>
+      /context was destroyed|cannot find context|inspected target navigated|navigated|execution context|restricted browser URL:\s*\(empty\)/i.test(msg);
+
+    while (Date.now() < deadline) {
+      this._runtime._checkCancel();
+      const remaining = Math.max(100, deadline - Date.now());
+      // Keep each individual CDP call under 9s so long waitFor(30000) never trips extension RPC 15s timeout
+      const sliceMs = Math.min(remaining, 9000);
+
+      if (urlSub && !selector && !text) {
+        try {
+          const urlRes = await this._cdp("Runtime.evaluate", {
+            expression: "location.href",
+            returnByValue: true
+          }, Math.min(remaining + 1000, 5000));
+          if (urlRes?.exceptionDetails) {
+            const desc = urlRes.exceptionDetails.exception?.description || urlRes.exceptionDetails.text || "Page JS error";
+            if (!isTransientNavError(desc)) throw new Error(desc);
+          } else {
+            const curUrl = urlRes?.result?.value;
+            if (typeof curUrl === "string" && curUrl.includes(urlSub)) {
+              this.url = curUrl;
+              return { ok: true, matched: "url", url: curUrl, ms: Date.now() - t0 };
+            }
+          }
+        } catch (err) {
+          const msg = String(err?.message || err);
+          if (!isTransientNavError(msg) || Date.now() >= deadline) throw err;
+        }
+        const remAfter = deadline - Date.now();
+        if (remAfter <= 0) break;
+        await this._runtime.sleep(Math.min(150, remAfter));
+        continue;
+      }
+
+      try {
+        const res = await this._cdp("Runtime.evaluate", {
+          expression: `((cfg) => {
+            const checkNow = ${syncCheckFn.toString()};
+            const immediate = checkNow(cfg);
+            if (immediate) return immediate;
+            return new Promise((resolve, reject) => {
+              let done = false;
+              let obs = null;
+              let poll = null;
+              let timer = null;
+              const finish = (val, err) => {
+                if (done) return;
+                done = true;
+                if (obs) try { obs.disconnect(); } catch {}
+                if (poll) clearInterval(poll);
+                if (timer) clearTimeout(timer);
+                if (err) reject(err);
+                else resolve(val);
+              };
+              const probe = () => {
+                try {
+                  const hit = checkNow(cfg);
+                  if (hit) finish(hit, null);
+                } catch (err) {
+                  finish(null, err);
+                }
+              };
+              try {
+                obs = new MutationObserver(probe);
+                const root = document.documentElement || document.body;
+                if (root) obs.observe(root, { childList: true, subtree: true, attributes: true, characterData: true });
+              } catch {}
+              poll = setInterval(probe, 180);
+              timer = setTimeout(() => finish(null, null), cfg.sliceMs);
+            });
+          })(${JSON.stringify({ selector, text, urlSub, hidden, sliceMs })})`,
+          awaitPromise: true,
+          returnByValue: true
+        }, Math.min(sliceMs + 3500, remaining + 2000));
+
+        if (res?.exceptionDetails) {
+          const desc = res.exceptionDetails.exception?.description || res.exceptionDetails.text || "Page JS evaluation error";
+          if (!isTransientNavError(desc) || Date.now() >= deadline) {
+            throw new Error(desc);
+          }
+          await this._runtime.sleep(Math.min(150, Math.max(0, deadline - Date.now())));
+          continue;
+        }
+
+        if (res?.result?.value?.matched) {
+          const v = res.result.value;
+          if (v.url) this.url = v.url;
+          return { ok: true, ...v, ms: Date.now() - t0 };
+        }
+      } catch (err) {
+        const msg = String(err?.message || err);
+        if (!isTransientNavError(msg) || Date.now() >= deadline) {
+          throw err;
+        }
+        await this._runtime.sleep(Math.min(150, Math.max(0, deadline - Date.now())));
+      }
+    }
+
+    throw new Error(
+      `tab.waitFor() timed out after ${timeoutMs}ms waiting for ${JSON.stringify({ selector, text, url: urlSub, hidden })}`
+    );
   }
 
   async _resolveViewportPoint(target) {
     if (target && typeof target === "object" && typeof target.x === "number" && typeof target.y === "number") {
       return { x: target.x, y: target.y };
     }
+    let refStr = null;
+    let expectedGen = null;
+    if (target && typeof target === "object" && typeof target.ref === "string" && /^@t\d+$/.test(target.ref.trim())) {
+      refStr = target.ref.trim();
+      expectedGen = typeof target.generation === "number" ? target.generation : this._snapshotGeneration;
+    } else if (typeof target === "string" && /^@t\d+$/.test(target.trim())) {
+      refStr = target.trim();
+      const cached = this._byRef.get(refStr);
+      expectedGen = typeof cached?.generation === "number" ? cached.generation : this._snapshotGeneration;
+    }
+    if (refStr) {
+      const rect = await this.eval((ref, gen) => {
+        const store = window.__cuaRefStore;
+        const entry = store && store.map ? store.map.get(ref) : null;
+        if (!entry) return { reason: "stale" };
+        if (gen > 0 && entry.gen !== gen) return { reason: "generation_mismatch" };
+        const el = entry.ref && typeof entry.ref.deref === "function" ? entry.ref.deref() : entry.ref;
+        if (!el || !el.isConnected) return { reason: "disconnected" };
+        if (el.disabled || el.getAttribute("aria-disabled") === "true") return { reason: "disabled" };
+        el.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
+        const cs = window.getComputedStyle(el);
+        const r = el.getBoundingClientRect();
+        if (cs.display === "none" || cs.visibility === "hidden" || cs.opacity === "0" || r.width <= 0 || r.height <= 0) {
+          return { reason: "hidden" };
+        }
+        return { x: r.left + r.width / 2, y: r.top + r.height / 2, width: r.width, height: r.height };
+      }, refStr, expectedGen || 0);
+      if (!rect || rect.reason || typeof rect.x !== "number") {
+        const reason = rect?.reason || "stale";
+        throw new Error(`Cannot target tab ref ${refStr} (${reason}). Run await tab.snapshot() again.`);
+      }
+      return { x: rect.x, y: rect.y };
+    }
     if (typeof target === "string") {
-      const selJson = JSON.stringify(target);
+      const trimmed = target.trim();
+      const selJson = JSON.stringify(trimmed);
       const rect = await this.eval(`(() => {
         const el = document.querySelector(${selJson});
         if (!el) return null;
         el.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
+        const cs = window.getComputedStyle(el);
         const r = el.getBoundingClientRect();
+        if (cs.display === "none" || cs.visibility === "hidden" || cs.opacity === "0" || r.width <= 0 || r.height <= 0) {
+          return { hidden: true };
+        }
         return { x: r.left + r.width / 2, y: r.top + r.height / 2, width: r.width, height: r.height };
       })()`);
-      if (!rect || typeof rect.x !== "number") {
+      if (!rect) {
         throw new Error(`No element matched CSS selector: ${target}`);
+      }
+      if (rect.hidden || typeof rect.x !== "number") {
+        throw new Error(`Element matched CSS selector "${target}" is hidden or has zero size.`);
       }
       return { x: rect.x, y: rect.y };
     }
-    throw new Error(`Invalid tab target (expected CSS selector or { x, y } viewport coords): ${JSON.stringify(target)}`);
+    throw new Error(`Invalid tab target (expected CSS selector, @t ref, or { x, y } viewport coords): ${JSON.stringify(target)}`);
   }
 
   async move(x, y) {
@@ -1443,17 +1972,46 @@ export class TabHandle {
     await this._ensureFocusEmulation();
     if (opts.selector) {
       await this.click(opts.selector);
-      // Fallback DOM focus if an overlapping element (e.g. SVG/icon) intercepted the mouse hit-test
-      const selJson = JSON.stringify(opts.selector);
-      await this.eval(`(() => {
-        const el = document.querySelector(${selJson});
-        if (!el) return false;
-        const active = document.activeElement;
-        if (active !== el && !el.contains(active) && typeof el.focus === "function") {
-          el.focus({ preventScroll: true });
+      // Verify and enforce focus on the target element (including across Shadow DOM) before clear/insertText/submit
+      const isObjRef = opts.selector && typeof opts.selector === "object" && typeof opts.selector.ref === "string";
+      const selTarget = isObjRef ? opts.selector.ref.trim() : (typeof opts.selector === "string" ? opts.selector.trim() : null);
+      const expectedGen = isObjRef
+        ? (typeof opts.selector.generation === "number" ? opts.selector.generation : this._snapshotGeneration)
+        : (selTarget && /^@t\d+$/.test(selTarget) ? (this._byRef.get(selTarget)?.generation ?? this._snapshotGeneration) : 0);
+      if (selTarget) {
+        const focusCheck = await this.eval((sel, gen) => {
+          const getDeepActive = () => {
+            let a = document.activeElement;
+            while (a && a.shadowRoot && a.shadowRoot.activeElement) {
+              a = a.shadowRoot.activeElement;
+            }
+            return a;
+          };
+          let el = null;
+          if (/^@t\d+$/.test(sel)) {
+            const store = window.__cuaRefStore;
+            const entry = store && store.map ? store.map.get(sel) : null;
+            if (!entry || (gen > 0 && entry.gen !== gen)) return { ok: false, reason: "stale" };
+            el = entry.ref && typeof entry.ref.deref === "function" ? entry.ref.deref() : entry.ref;
+          } else {
+            el = document.querySelector(sel);
+          }
+          if (!el || !el.isConnected) return { ok: false, reason: "disconnected" };
+          if (el.disabled || el.getAttribute("aria-disabled") === "true") return { ok: false, reason: "disabled" };
+          let active = getDeepActive();
+          const hasFocus = (a) => Boolean(a && (a === el || el.contains(a)));
+          if (!hasFocus(active) && typeof el.focus === "function") {
+            el.focus({ preventScroll: true });
+            active = getDeepActive();
+          }
+          return hasFocus(active) ? { ok: true } : { ok: false, reason: "focus_failed" };
+        }, selTarget, expectedGen || 0);
+        if (!focusCheck || !focusCheck.ok) {
+          throw new Error(
+            `tab.type(): failed to focus target ${JSON.stringify(selTarget)} (${focusCheck?.reason || "unknown"}) — aborted before clear/insertText to avoid typing into the wrong element.`
+          );
         }
-        return true;
-      })()`).catch(() => {});
+      }
     }
     if (opts.clear) {
       await this.press("a", { modifiers: [IS_MACOS ? "meta" : "ctrl"] });
@@ -1487,16 +2045,28 @@ export class TabHandle {
     }
 
     let selector = 'input[type="file"]';
+    let expectedGen = 0;
     let rawFiles = filesArg;
     let opts = optsArg && typeof optsArg === "object" ? optsArg : {};
     if (selectorOrOpts && typeof selectorOrOpts === "object" && !Array.isArray(selectorOrOpts)) {
-      opts = selectorOrOpts;
-      selector = typeof opts.selector === "string" && opts.selector.trim()
-        ? opts.selector.trim()
-        : 'input[type="file"]';
-      rawFiles = opts.files;
+      if (typeof selectorOrOpts.ref === "string" && /^@t\d+$/.test(selectorOrOpts.ref.trim())) {
+        // tab.setInputFiles(snapElement, files, opts)
+        selector = selectorOrOpts.ref.trim();
+        expectedGen = typeof selectorOrOpts.generation === "number" ? selectorOrOpts.generation : this._snapshotGeneration;
+        rawFiles = filesArg;
+      } else {
+        opts = selectorOrOpts;
+        selector = typeof opts.selector === "string" && opts.selector.trim()
+          ? opts.selector.trim()
+          : 'input[type="file"]';
+        rawFiles = opts.files;
+      }
     } else if (typeof selectorOrOpts === "string" && selectorOrOpts.trim()) {
       selector = selectorOrOpts.trim();
+    }
+    const isTabRef = /^@t\d+$/.test(selector);
+    if (isTabRef && !expectedGen) {
+      expectedGen = this._byRef.get(selector)?.generation ?? this._snapshotGeneration;
     }
 
     if (typeof rawFiles === "string") {
@@ -1528,7 +2098,7 @@ export class TabHandle {
     const timeoutMs = Math.max(5000, Number(opts.timeoutMs) || 15000);
     await this._cdp("DOM.enable", {}, Math.min(8000, timeoutMs)).catch(() => {});
 
-    // Stage 1: Resolve <input type="file"> across document, open shadow roots, and same-origin iframes via Runtime.evaluate
+    // Stage 1: Resolve <input type="file"> across @t refs, document, open shadow roots, and same-origin iframes via Runtime.evaluate
     const selJson = JSON.stringify(selector);
     const findExpr = `(() => {
       const sel = ${selJson};
@@ -1551,6 +2121,15 @@ export class TabHandle {
           found.push(candidate);
         }
       };
+      if (/^@t\\d+$/.test(sel)) {
+        const expectedGen = ${Number(expectedGen) || 0};
+        const store = window.__cuaRefStore;
+        const entry = store && store.map ? store.map.get(sel) : null;
+        if (!entry || (expectedGen > 0 && entry.gen !== expectedGen)) return null;
+        const refEl = entry.ref && typeof entry.ref.deref === "function" ? entry.ref.deref() : entry.ref;
+        if (refEl && refEl.isConnected) addIfFileInput(refEl);
+        return found[0] || null;
+      }
       const walk = (root) => {
         if (!root) return;
         try {
@@ -1585,13 +2164,28 @@ export class TabHandle {
         returnByValue: false,
         awaitPromise: false
       }, timeoutMs);
-      if (evalRes?.result?.objectId && evalRes.result.subtype !== "null") {
+      if (evalRes?.exceptionDetails) {
+        const desc = evalRes.exceptionDetails.exception?.description || evalRes.exceptionDetails.text || "DOM lookup error";
+        if (isTabRef) {
+          throw new Error(`tab.setInputFiles(): failed to resolve tab ref ${selector}: ${desc}`);
+        }
+      } else if (evalRes?.result?.objectId && evalRes.result.subtype === "node") {
         objectId = evalRes.result.objectId;
       }
-    } catch {}
+    } catch (err) {
+      if (isTabRef) throw err;
+    }
 
-    // Stage 2: Pierced DOM tree fallback (covers closed shadow roots & cross-frame documents accessible to CDP)
-    if (!objectId) {
+    // Never fall through to broad Stage 2 DOM-pierce when caller explicitly passed a @tN ref
+    // (otherwise a stale/non-file @tN would silently attach local files to an unrelated <input type="file">!)
+    if (isTabRef && !objectId) {
+      throw new Error(
+        `tab.setInputFiles(): tab ref ${selector} is stale, disconnected, or not a <input type="file"> element. Run await tab.snapshot() again.`
+      );
+    }
+
+    // Stage 2: Pierced DOM tree fallback (CSS selectors only; covers closed shadow roots & cross-frame documents accessible to CDP)
+    if (!isTabRef && !objectId) {
       const doc = await this._cdp("DOM.getDocument", { depth: -1, pierce: true }, timeoutMs);
       const attrMap = (node) => {
         const map = {};
@@ -1863,7 +2457,7 @@ export class TabHandle {
       };
       const totalTimeout = Math.max(4000, Number(timeoutMs) || 15000);
       const canPeek = this.backend === "extension" && Boolean(this._extClient) && allowTabPeek !== false && this.tabId !== null;
-      const bgGraceMs = canPeek ? Math.min(4500, Math.max(1500, Math.floor(totalTimeout * 0.4))) : totalTimeout;
+      const bgGraceMs = canPeek ? Math.min(1800, Math.max(900, Math.floor(totalTimeout * 0.2))) : totalTimeout;
 
       let res = null;
       let method = "cdp-background";

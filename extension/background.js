@@ -33,6 +33,7 @@ let lastPingAt = 0;
 
 const attachedTabs = new Set(); // Set<number>
 const attachingTabs = new Map(); // Map<number, Promise<void>>
+const detachingTabs = new Map(); // Map<number, Promise<object>>
 
 function detectBrowserName() {
   const ua = (navigator.userAgent || "").toLowerCase();
@@ -375,13 +376,33 @@ async function ensureTabInAgentGroup(tabId, { windowId = null, force = false } =
 // MARK: - Debugger Attach / Detach
 
 async function ensureDebuggerAttached(tabId) {
+  if (detachingTabs.has(tabId)) {
+    try { await detachingTabs.get(tabId); } catch {}
+  }
   if (attachedTabs.has(tabId)) return;
   if (attachingTabs.has(tabId)) return attachingTabs.get(tabId);
 
   const p = (async () => {
-    const tab = await chrome.tabs.get(tabId);
-    if (!isAttachableUrl(tab.url || "")) {
-      throw new Error(`Cannot attach debugger to restricted browser URL: ${tab.url || "(empty)"}`);
+    let tab = await chrome.tabs.get(tabId);
+    let url = tab.url || "";
+    const pending = tab.pendingUrl || "";
+    // Newly created tabs briefly have empty committed tab.url while pendingUrl is already an attachable HTTP(S) URL.
+    // Only use pendingUrl to decide whether to wait; require a committed attachable tab.url before attaching.
+    if (!url && pending && isAttachableUrl(pending)) {
+      const deadline = Date.now() + 2500;
+      while (!url && Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 150));
+        tab = await chrome.tabs.get(tabId);
+        url = tab.url || "";
+      }
+    }
+    if (!url) {
+      const err = new Error("Cannot attach debugger to restricted browser URL: (empty)");
+      err.code = "ERR_EMPTY_TAB_URL";
+      throw err;
+    }
+    if (!isAttachableUrl(url)) {
+      throw new Error(`Cannot attach debugger to restricted browser URL: ${url}`);
     }
     try {
       await chrome.debugger.attach({ tabId }, "1.3");
@@ -407,13 +428,23 @@ async function ensureDebuggerAttached(tabId) {
 }
 
 async function detachTab(tabId) {
-  if (!attachedTabs.has(tabId)) return { ok: true, detached: false };
-  attachedTabs.delete(tabId);
-  updateBadge();
-  try {
-    await chrome.debugger.detach({ tabId });
-  } catch {}
-  return { ok: true, detached: true };
+  if (detachingTabs.has(tabId)) return detachingTabs.get(tabId);
+  const p = (async () => {
+    if (attachingTabs.has(tabId)) {
+      try { await attachingTabs.get(tabId); } catch {}
+    }
+    if (!attachedTabs.has(tabId)) return { ok: true, detached: false };
+    attachedTabs.delete(tabId);
+    updateBadge();
+    try {
+      await chrome.debugger.detach({ tabId });
+    } catch {}
+    return { ok: true, detached: true };
+  })().finally(() => {
+    detachingTabs.delete(tabId);
+  });
+  detachingTabs.set(tabId, p);
+  return p;
 }
 
 async function detachAllTabs() {

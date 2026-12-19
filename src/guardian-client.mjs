@@ -162,7 +162,8 @@ export async function glideCursor(x, y, title = "", target = {}) {
   const payload = { cmd: "cursor_move", x, y, title };
   if (target?.windowId) payload.windowId = target.windowId;
   if (target?.pid) payload.pid = target.pid;
-  await sendGuardianCommand(payload, 500);
+  // Fire-and-forget so visual overlay updates never add IPC latency to actions
+  void sendGuardianCommand(payload, 350).catch(() => {});
 }
 
 export async function pulseClick(x, y, title = "", target = {}) {
@@ -170,7 +171,8 @@ export async function pulseClick(x, y, title = "", target = {}) {
   const payload = { cmd: "cursor_click", x, y, title };
   if (target?.windowId) payload.windowId = target.windowId;
   if (target?.pid) payload.pid = target.pid;
-  await sendGuardianCommand(payload, 500);
+  // Fire-and-forget so visual overlay updates never add IPC latency to actions
+  void sendGuardianCommand(payload, 350).catch(() => {});
 }
 
 export async function notifyTurnEnded() {

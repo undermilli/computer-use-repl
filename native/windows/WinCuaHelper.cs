@@ -1355,6 +1355,51 @@ namespace WinCuaHelper
             EmitJson(res);
         }
 
+        private static CacheRequest CreateSnapshotCacheRequest(TreeScope scope)
+        {
+            var cr = new CacheRequest();
+            cr.AutomationElementMode = AutomationElementMode.Full;
+            cr.TreeFilter = Automation.ControlViewCondition;
+            cr.TreeScope = scope;
+            cr.Add(AutomationElement.ControlTypeProperty);
+            cr.Add(AutomationElement.NameProperty);
+            cr.Add(AutomationElement.HelpTextProperty);
+            cr.Add(AutomationElement.AutomationIdProperty);
+            cr.Add(AutomationElement.ClassNameProperty);
+            cr.Add(AutomationElement.IsEnabledProperty);
+            cr.Add(AutomationElement.HasKeyboardFocusProperty);
+            cr.Add(AutomationElement.IsKeyboardFocusableProperty);
+            cr.Add(AutomationElement.BoundingRectangleProperty);
+            cr.Add(AutomationElement.IsInvokePatternAvailableProperty);
+            cr.Add(AutomationElement.IsValuePatternAvailableProperty);
+            cr.Add(AutomationElement.IsTextPatternAvailableProperty);
+            cr.Add(AutomationElement.IsTogglePatternAvailableProperty);
+            cr.Add(AutomationElement.IsSelectionItemPatternAvailableProperty);
+            cr.Add(AutomationElement.IsExpandCollapsePatternAvailableProperty);
+            cr.Add(AutomationElement.IsScrollItemPatternAvailableProperty);
+            cr.Add(AutomationElement.IsRangeValuePatternAvailableProperty);
+            cr.Add(ValuePattern.ValueProperty);
+            cr.Add(ValuePattern.IsReadOnlyProperty);
+            cr.Add(TogglePattern.ToggleStateProperty);
+            cr.Add(RangeValuePattern.ValueProperty);
+            cr.Add(SelectionItemPattern.IsSelectedProperty);
+            return cr;
+        }
+
+        private static object GetCachedPropSafe(AutomationElement el, AutomationProperty prop)
+        {
+            try
+            {
+                object v = el.GetCachedPropertyValue(prop, true);
+                if (v == null || v == AutomationElement.NotSupported) return null;
+                return v;
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
         private static void CmdSnapshot(Dictionary<string, object> req)
         {
             int? pidOpt = GetNullableInt(req, "pid");
@@ -1365,11 +1410,31 @@ namespace WinCuaHelper
             }
             int pid = pidOpt.Value;
             int maxDepth = GetInt(req, "maxDepth", 12);
-            int maxElements = GetInt(req, "maxElements", 450);
+            int maxElements = Math.Max(1, GetInt(req, "maxElements", 450));
+            int maxVisitedNodes = Math.Max(1, GetInt(req, "maxVisitedNodes", 3500));
+            int budgetMs = Math.Max(250, GetInt(req, "budgetMs", 3500));
             bool interactiveOnly = GetBool(req, "interactiveOnly", false);
             int? targetWindowIndex = GetNullableInt(req, "windowIndex");
             string targetWindowTitle = GetString(req, "windowTitle");
             long? targetWindowId = GetNullableLong(req, "windowId");
+            string filterRaw = GetString(req, "filter");
+            string filterNeedle = string.IsNullOrEmpty(filterRaw) ? "" : filterRaw.Trim().ToLowerInvariant();
+            var roleFilters = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            if (req.ContainsKey("roles") && req["roles"] is System.Collections.IEnumerable && !(req["roles"] is string))
+            {
+                foreach (object item in (System.Collections.IEnumerable)req["roles"])
+                {
+                    if (item == null) continue;
+                    string r = item.ToString().Trim();
+                    if (string.IsNullOrEmpty(r)) continue;
+                    roleFilters.Add(r);
+                    if (r.StartsWith("AX", StringComparison.OrdinalIgnoreCase) && r.Length > 2)
+                    {
+                        roleFilters.Add(r.Substring(2));
+                    }
+                }
+            }
+            var sw = System.Diagnostics.Stopwatch.StartNew();
 
             var wins = GetAppWindows(pid);
             var windowSummaries = new List<Dictionary<string, object>>();
@@ -1413,56 +1478,175 @@ namespace WinCuaHelper
 
             var elements = new List<Dictionary<string, object>>();
             int refCounter = 0;
+            int visitedCount = 0;
             bool truncated = false;
+            string truncationReason = null;
 
-            Action<AutomationElement, List<long>, int> traverse = null;
-            traverse = delegate(AutomationElement el, List<long> curPath, int depth)
+            CacheRequest rootCacheReq = CreateSnapshotCacheRequest(TreeScope.Element | TreeScope.Children);
+            CacheRequest childrenCacheReq = CreateSnapshotCacheRequest(TreeScope.Children);
+
+            Func<int, string> getLimitReason = delegate(int curElemCount)
             {
-                if (elements.Count >= maxElements)
+                if (curElemCount >= maxElements) return "maxElements";
+                if (visitedCount >= maxVisitedNodes) return "maxVisitedNodes";
+                if (sw.ElapsedMilliseconds >= budgetMs) return "budgetMs";
+                return null;
+            };
+
+            Action<AutomationElement, List<long>, int, bool, bool, List<Dictionary<string, object>>> traverse = null;
+            traverse = delegate(AutomationElement el, List<long> curPath, int depth, bool hasCachedProps, bool hasCachedChildren, List<Dictionary<string, object>> targetList)
+            {
+                string lim = getLimitReason(targetList.Count);
+                if (lim != null)
                 {
                     truncated = true;
+                    if (truncationReason == null) truncationReason = lim;
                     return;
                 }
                 if (depth > maxDepth) return;
+                visitedCount++;
 
-                string role = GetRoleName(el);
+                string role = "Unknown";
                 string title = null;
                 string desc = null;
                 string identifier = null;
                 string subrole = null;
                 bool enabled = true;
                 bool focused = false;
+                string val = null;
+                Dictionary<string, object> frame = null;
+                var actions = new List<string>();
 
-                try
+                if (hasCachedProps)
                 {
-                    string n = el.Current.Name;
+                    ControlType ct = GetCachedPropSafe(el, AutomationElement.ControlTypeProperty) as ControlType;
+                    if (ct != null)
+                    {
+                        string prog = ct.ProgrammaticName ?? "";
+                        role = prog.StartsWith("ControlType.") ? prog.Substring("ControlType.".Length) : (string.IsNullOrEmpty(prog) ? "Unknown" : prog);
+                    }
+                    string n = GetCachedPropSafe(el, AutomationElement.NameProperty) as string;
                     if (!string.IsNullOrEmpty(n)) title = n;
-                }
-                catch { }
-                try
-                {
-                    string ht = el.Current.HelpText;
+                    string ht = GetCachedPropSafe(el, AutomationElement.HelpTextProperty) as string;
                     if (!string.IsNullOrEmpty(ht)) desc = ht;
-                }
-                catch { }
-                try
-                {
-                    string aid = el.Current.AutomationId;
+                    string aid = GetCachedPropSafe(el, AutomationElement.AutomationIdProperty) as string;
                     if (!string.IsNullOrEmpty(aid)) identifier = aid;
-                }
-                catch { }
-                try
-                {
-                    string cls = el.Current.ClassName;
+                    string cls = GetCachedPropSafe(el, AutomationElement.ClassNameProperty) as string;
                     if (!string.IsNullOrEmpty(cls)) subrole = cls;
-                }
-                catch { }
-                try { enabled = el.Current.IsEnabled; } catch { }
-                try { focused = el.Current.HasKeyboardFocus; } catch { }
 
-                string val = GetElementValue(el, 240);
-                var frame = GetElementFrame(el);
-                var actions = GetElementActions(el);
+                    object enObj = GetCachedPropSafe(el, AutomationElement.IsEnabledProperty);
+                    if (enObj is bool) enabled = (bool)enObj;
+                    object focObj = GetCachedPropSafe(el, AutomationElement.HasKeyboardFocusProperty);
+                    if (focObj is bool) focused = (bool)focObj;
+
+                    object rectObj = GetCachedPropSafe(el, AutomationElement.BoundingRectangleProperty);
+                    if (rectObj is System.Windows.Rect)
+                    {
+                        System.Windows.Rect r = (System.Windows.Rect)rectObj;
+                        if (!r.IsEmpty && !double.IsNaN(r.X) && !double.IsInfinity(r.X) &&
+                            !double.IsNaN(r.Y) && !double.IsInfinity(r.Y) &&
+                            !double.IsNaN(r.Width) && !double.IsInfinity(r.Width) &&
+                            !double.IsNaN(r.Height) && !double.IsInfinity(r.Height) &&
+                            r.Width >= 0 && r.Height >= 0)
+                        {
+                            frame = new Dictionary<string, object>();
+                            frame["x"] = Round1(r.X);
+                            frame["y"] = Round1(r.Y);
+                            frame["width"] = Round1(r.Width);
+                            frame["height"] = Round1(r.Height);
+                        }
+                    }
+
+                    bool canInvoke = (GetCachedPropSafe(el, AutomationElement.IsInvokePatternAvailableProperty) as bool?) == true;
+                    bool canValue = (GetCachedPropSafe(el, AutomationElement.IsValuePatternAvailableProperty) as bool?) == true;
+                    bool canText = (GetCachedPropSafe(el, AutomationElement.IsTextPatternAvailableProperty) as bool?) == true;
+                    bool canToggle = (GetCachedPropSafe(el, AutomationElement.IsTogglePatternAvailableProperty) as bool?) == true;
+                    bool canSelect = (GetCachedPropSafe(el, AutomationElement.IsSelectionItemPatternAvailableProperty) as bool?) == true;
+                    bool canExpand = (GetCachedPropSafe(el, AutomationElement.IsExpandCollapsePatternAvailableProperty) as bool?) == true;
+                    bool canScroll = (GetCachedPropSafe(el, AutomationElement.IsScrollItemPatternAvailableProperty) as bool?) == true;
+                    bool canRange = (GetCachedPropSafe(el, AutomationElement.IsRangeValuePatternAvailableProperty) as bool?) == true;
+                    bool canFocus = (GetCachedPropSafe(el, AutomationElement.IsKeyboardFocusableProperty) as bool?) == true;
+
+                    if (canInvoke) actions.Add("Invoke");
+                    if (canValue)
+                    {
+                        bool? isRo = GetCachedPropSafe(el, ValuePattern.IsReadOnlyProperty) as bool?;
+                        if (!isRo.HasValue)
+                        {
+                            try
+                            {
+                                object po;
+                                if (el.TryGetCurrentPattern(ValuePattern.Pattern, out po))
+                                {
+                                    isRo = ((ValuePattern)po).Current.IsReadOnly;
+                                }
+                            }
+                            catch { }
+                        }
+                        if (isRo.HasValue && !isRo.Value) actions.Add("SetValue");
+                        string vpVal = GetCachedPropSafe(el, ValuePattern.ValueProperty) as string;
+                        if (!string.IsNullOrEmpty(vpVal))
+                        {
+                            val = vpVal.Length > 240 ? vpVal.Substring(0, 240) + "…" : vpVal;
+                        }
+                    }
+                    // Preserve original ValuePattern -> TextPattern -> Toggle -> Range -> SelectionItem priority
+                    if (val == null && canText)
+                    {
+                        try
+                        {
+                            object patObj;
+                            if (el.TryGetCurrentPattern(TextPattern.Pattern, out patObj))
+                            {
+                                string tv = ((TextPattern)patObj).DocumentRange.GetText(241);
+                                if (!string.IsNullOrEmpty(tv))
+                                {
+                                    tv = tv.TrimEnd('\r', '\n');
+                                    if (!string.IsNullOrEmpty(tv)) val = tv.Length > 240 ? tv.Substring(0, 240) + "…" : tv;
+                                }
+                            }
+                        }
+                        catch { }
+                    }
+                    if (canToggle)
+                    {
+                        actions.Add("Toggle");
+                        if (val == null)
+                        {
+                            object ts = GetCachedPropSafe(el, TogglePattern.ToggleStateProperty);
+                            if (ts != null) val = ts.ToString();
+                        }
+                    }
+                    if (canSelect)
+                    {
+                        actions.Add("Select");
+                        if (val == null && (GetCachedPropSafe(el, SelectionItemPattern.IsSelectedProperty) as bool?) == true)
+                        {
+                            val = "selected";
+                        }
+                    }
+                    if (canExpand) actions.Add("ExpandCollapse");
+                    if (canScroll) actions.Add("ScrollIntoView");
+                    if (canRange && val == null)
+                    {
+                        object rv = GetCachedPropSafe(el, RangeValuePattern.ValueProperty);
+                        if (rv is double) val = ((double)rv).ToString(CultureInfo.InvariantCulture);
+                    }
+                    if (canFocus) actions.Add("Focus");
+                }
+                else
+                {
+                    role = GetRoleName(el);
+                    try { string n = el.Current.Name; if (!string.IsNullOrEmpty(n)) title = n; } catch { }
+                    try { string ht = el.Current.HelpText; if (!string.IsNullOrEmpty(ht)) desc = ht; } catch { }
+                    try { string aid = el.Current.AutomationId; if (!string.IsNullOrEmpty(aid)) identifier = aid; } catch { }
+                    try { string cls = el.Current.ClassName; if (!string.IsNullOrEmpty(cls)) subrole = cls; } catch { }
+                    try { enabled = el.Current.IsEnabled; } catch { }
+                    try { focused = el.Current.HasKeyboardFocus; } catch { }
+                    val = GetElementValue(el, 240);
+                    frame = GetElementFrame(el);
+                    actions = GetElementActions(el);
+                }
 
                 bool hasText = !string.IsNullOrEmpty(title) || !string.IsNullOrEmpty(desc) || !string.IsNullOrEmpty(val);
                 bool hasAction = false;
@@ -1481,8 +1665,13 @@ namespace WinCuaHelper
                     hasSize = fw > 0 && fh > 0;
                 }
 
+                bool roleMatchesFilter = (roleFilters.Count == 0) || roleFilters.Contains(role);
                 bool shouldInclude;
-                if (!hasSize && role != "Window" && role != "MenuItem")
+                if (!roleMatchesFilter)
+                {
+                    shouldInclude = false;
+                }
+                else if (!hasSize && role != "Window" && role != "MenuItem")
                 {
                     shouldInclude = false;
                 }
@@ -1493,6 +1682,15 @@ namespace WinCuaHelper
                 else
                 {
                     shouldInclude = role == "Window" || hasAction || hasText || isInteractiveRole || focused;
+                }
+
+                if (shouldInclude && !string.IsNullOrEmpty(filterNeedle))
+                {
+                    string hay = ((title ?? "") + " " + (desc ?? "") + " " + (val ?? "") + " " + (identifier ?? "")).ToLowerInvariant();
+                    if (hay.IndexOf(filterNeedle, StringComparison.Ordinal) < 0)
+                    {
+                        shouldInclude = false;
+                    }
                 }
 
                 if (shouldInclude)
@@ -1513,20 +1711,88 @@ namespace WinCuaHelper
                     if (!string.IsNullOrEmpty(identifier)) node["identifier"] = identifier;
                     if (frame != null) node["frame"] = frame;
                     if (actions.Count > 0) node["actions"] = actions;
-                    elements.Add(node);
+                    targetList.Add(node);
                 }
 
-                var children = GetUiaChildren(el);
-                for (int i = 0; i < children.Count; i++)
+                if (depth >= maxDepth) return;
+
+                string preChildLim = getLimitReason(targetList.Count);
+                AutomationElementCollection cachedKids = null;
+                if (hasCachedChildren)
                 {
-                    if (elements.Count >= maxElements)
+                    try { cachedKids = el.CachedChildren; } catch { cachedKids = null; }
+                }
+                else if (preChildLim == null)
+                {
+                    try
+                    {
+                        AutomationElement updated = el.GetUpdatedCache(childrenCacheReq);
+                        if (updated != null) cachedKids = updated.CachedChildren;
+                    }
+                    catch { cachedKids = null; }
+                }
+
+                if (cachedKids != null)
+                {
+                    if (preChildLim != null)
+                    {
+                        if (cachedKids.Count > 0)
+                        {
+                            truncated = true;
+                            if (truncationReason == null) truncationReason = preChildLim;
+                        }
+                        return;
+                    }
+                    if (cachedKids.Count > 2000)
                     {
                         truncated = true;
-                        break;
+                        if (truncationReason == null) truncationReason = "maxChildren";
                     }
-                    var nextPath = new List<long>(curPath);
-                    nextPath.Add(i);
-                    traverse(children[i], nextPath, depth + 1);
+                    int childCount = Math.Min(cachedKids.Count, 2000);
+                    for (int i = 0; i < childCount; i++)
+                    {
+                        string childLim = getLimitReason(targetList.Count);
+                        if (childLim != null)
+                        {
+                            truncated = true;
+                            if (truncationReason == null) truncationReason = childLim;
+                            break;
+                        }
+                        var nextPath = new List<long>(curPath);
+                        nextPath.Add(i);
+                        traverse(cachedKids[i], nextPath, depth + 1, true, false, targetList);
+                    }
+                }
+                else
+                {
+                    if (preChildLim != null)
+                    {
+                        // Check cheaply if at least one child exists before flagging truncation
+                        try
+                        {
+                            if (TreeWalker.ControlViewWalker.GetFirstChild(el) != null)
+                            {
+                                truncated = true;
+                                if (truncationReason == null) truncationReason = preChildLim;
+                            }
+                        }
+                        catch { }
+                        return;
+                    }
+                    var children = GetUiaChildren(el);
+                    for (int i = 0; i < children.Count; i++)
+                    {
+                        string childLim = getLimitReason(targetList.Count);
+                        if (childLim != null)
+                        {
+                            truncated = true;
+                            if (truncationReason == null) truncationReason = childLim;
+                            break;
+                        }
+                        var nextPath = new List<long>(curPath);
+                        nextPath.Add(i);
+                        traverse(children[i], nextPath, depth + 1, false, false, targetList);
+                    }
                 }
             };
 
@@ -1534,23 +1800,92 @@ namespace WinCuaHelper
             {
                 if (idx >= 0 && idx < wins.Count)
                 {
+                    string outerLim = getLimitReason(elements.Count);
+                    if (outerLim != null)
+                    {
+                        truncated = true;
+                        if (truncationReason == null) truncationReason = outerLim;
+                        break;
+                    }
                     IntPtr hwnd = wins[idx].Hwnd;
                     WakeChromiumAccessibility(hwnd);
                     try
                     {
-                        AutomationElement root = AutomationElement.FromHandle(hwnd);
+                        AutomationElement root = null;
+                        bool rootCached = false;
+                        try
+                        {
+                            using (rootCacheReq.Activate())
+                            {
+                                root = AutomationElement.FromHandle(hwnd);
+                                rootCached = (root != null);
+                            }
+                        }
+                        catch
+                        {
+                            root = AutomationElement.FromHandle(hwnd);
+                            rootCached = false;
+                        }
                         if (root != null)
                         {
                             int beforeCount = elements.Count;
-                            traverse(root, new List<long> { wins[idx].WindowId }, 0);
-                            // Chromium/Electron sometimes populates UIA tree asynchronously right after first wake
-                            if (elements.Count - beforeCount <= 2 &&
-                                wins[idx].ClassName.IndexOf("Chrome", StringComparison.OrdinalIgnoreCase) >= 0)
+                            int visitedBefore = visitedCount;
+                            bool truncBefore = truncated;
+                            string reasonBefore = truncationReason;
+                            traverse(root, new List<long> { wins[idx].WindowId }, 0, rootCached, rootCached, elements);
+                            int visitedDelta = visitedCount - visitedBefore;
+                            int firstAdded = elements.Count - beforeCount;
+
+                            // Chromium/Electron sometimes populates UIA tree asynchronously right after first wake.
+                            // Judge by raw pre-filter visitedDelta (NOT filtered element count) and preserve first-pass results if retry yields less.
+                            if (visitedDelta <= 2 &&
+                                wins[idx].ClassName.IndexOf("Chrome", StringComparison.OrdinalIgnoreCase) >= 0 &&
+                                getLimitReason(elements.Count) == null)
                             {
                                 Thread.Sleep(180);
-                                elements.RemoveRange(beforeCount, elements.Count - beforeCount);
-                                refCounter = beforeCount;
-                                traverse(root, new List<long> { wins[idx].WindowId }, 0);
+                                if (getLimitReason(elements.Count) == null)
+                                {
+                                    AutomationElement retryRoot = null;
+                                    bool retryCached = false;
+                                    try
+                                    {
+                                        using (rootCacheReq.Activate())
+                                        {
+                                            retryRoot = AutomationElement.FromHandle(hwnd);
+                                            retryCached = (retryRoot != null);
+                                        }
+                                    }
+                                    catch
+                                    {
+                                        retryRoot = AutomationElement.FromHandle(hwnd);
+                                        retryCached = false;
+                                    }
+                                    if (retryRoot != null)
+                                    {
+                                        var retryList = new List<Dictionary<string, object>>();
+                                        int savedRef = refCounter;
+                                        refCounter = beforeCount;
+                                        int retryVisitedBefore = visitedCount;
+                                        bool savedTrunc = truncated;
+                                        string savedReason = truncationReason;
+                                        truncated = truncBefore;
+                                        truncationReason = reasonBefore;
+
+                                        traverse(retryRoot, new List<long> { wins[idx].WindowId }, 0, retryCached, retryCached, retryList);
+                                        int retryVisitedDelta = visitedCount - retryVisitedBefore;
+                                        if (retryVisitedDelta > visitedDelta || retryList.Count > firstAdded)
+                                        {
+                                            elements.RemoveRange(beforeCount, firstAdded);
+                                            elements.AddRange(retryList);
+                                        }
+                                        else
+                                        {
+                                            refCounter = savedRef;
+                                            truncated = savedTrunc;
+                                            truncationReason = savedReason;
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -1591,6 +1926,9 @@ namespace WinCuaHelper
             res["selectedWindowIndices"] = selectedIndices;
             res["focusedElement"] = focusedInfo;
             res["truncated"] = truncated;
+            if (truncationReason != null) res["truncationReason"] = truncationReason;
+            res["visitedCount"] = visitedCount;
+            res["elapsedMs"] = (int)sw.ElapsedMilliseconds;
             res["elementCount"] = elements.Count;
             res["elements"] = elements;
             EmitJson(res);

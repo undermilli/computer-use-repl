@@ -52,6 +52,73 @@ func axCopyAttr(_ element: AXUIElement, _ attr: String) -> AnyObject? {
     return v
 }
 
+let snapshotBatchAttrs: [String] = [
+    kAXRoleAttribute,
+    kAXSubroleAttribute,
+    kAXTitleAttribute,
+    kAXDescriptionAttribute,
+    kAXValueAttribute,
+    kAXPlaceholderValueAttribute,
+    kAXIdentifierAttribute,
+    kAXEnabledAttribute,
+    kAXFocusedAttribute,
+    kAXPositionAttribute,
+    kAXSizeAttribute
+]
+
+func axCopyMultiAttrs(_ element: AXUIElement, _ attrs: [String]) -> [String: AnyObject]? {
+    var valuesRef: CFArray?
+    let err = AXUIElementCopyMultipleAttributeValues(element, attrs as CFArray, [], &valuesRef)
+    guard err == .success, let arr = valuesRef as? [AnyObject], arr.count == attrs.count else {
+        return nil
+    }
+    var out: [String: AnyObject] = [:]
+    out.reserveCapacity(attrs.count)
+    for (i, raw) in arr.enumerated() {
+        if CFGetTypeID(raw) == AXValueGetTypeID() && AXValueGetType(raw as! AXValue) == .axError {
+            continue
+        }
+        if raw is NSNull { continue }
+        out[attrs[i]] = raw
+    }
+    return out
+}
+
+func extractString(_ val: AnyObject?) -> String? {
+    guard let v = val else { return nil }
+    if let s = v as? String { return s.isEmpty ? nil : s }
+    if let n = v as? NSNumber { return n.stringValue }
+    return nil
+}
+
+func extractBool(_ val: AnyObject?) -> Bool? {
+    guard let n = val as? NSNumber else { return nil }
+    return n.boolValue
+}
+
+func extractFrame(_ posRef: AnyObject?, _ sizeRef: AnyObject?) -> [String: Double]? {
+    guard let p = posRef, let s = sizeRef,
+          CFGetTypeID(p) == AXValueGetTypeID(),
+          CFGetTypeID(s) == AXValueGetTypeID() else {
+        return nil
+    }
+    var point = CGPoint.zero
+    var size = CGSize.zero
+    guard AXValueGetValue(p as! AXValue, .cgPoint, &point),
+          AXValueGetValue(s as! AXValue, .cgSize, &size) else {
+        return nil
+    }
+    if !point.x.isFinite || !point.y.isFinite || !size.width.isFinite || !size.height.isFinite {
+        return nil
+    }
+    return [
+        "x": Double(round(point.x * 10) / 10),
+        "y": Double(round(point.y * 10) / 10),
+        "width": Double(round(size.width * 10) / 10),
+        "height": Double(round(size.height * 10) / 10)
+    ]
+}
+
 func axStringAttr(_ element: AXUIElement, _ attr: String) -> String? {
     guard let val = axCopyAttr(element, attr) else { return nil }
     if let s = val as? String { return s.isEmpty ? nil : s }
@@ -339,12 +406,30 @@ func cmdSnapshot(_ req: [String: Any]) {
     }
     let pid = pid_t(pidInt)
     let maxDepth = (req["maxDepth"] as? Int) ?? 12
-    let maxElements = (req["maxElements"] as? Int) ?? 450
+    let maxElements = max(1, (req["maxElements"] as? Int) ?? 450)
+    let maxVisitedNodes = max(1, (req["maxVisitedNodes"] as? Int) ?? 3500)
+    let budgetMs = max(250, (req["budgetMs"] as? Int) ?? 3500)
     let interactiveOnly = (req["interactiveOnly"] as? Bool) ?? false
     let targetWindowIndex = req["windowIndex"] as? Int
     let targetWindowTitle = req["windowTitle"] as? String
     let targetWindowId = req["windowId"] as? Int
     let sheetOnly = (req["sheetOnly"] as? Bool) ?? false
+    let filterNeedle = ((req["filter"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    var roleFilters: Set<String> = []
+    if let rawRoles = req["roles"] as? [String] {
+        for r in rawRoles {
+            let clean = r.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            if clean.isEmpty { continue }
+            roleFilters.insert(clean)
+            if clean.hasPrefix("ax") {
+                roleFilters.insert(String(clean.dropFirst(2)))
+            } else {
+                roleFilters.insert("ax" + clean)
+            }
+        }
+    }
+    let startNs = DispatchTime.now().uptimeNanoseconds
+    let budgetNs = UInt64(budgetMs) * 1_000_000
 
     let appEl = AXUIElementCreateApplication(pid)
     enableElectronAccessibility(appEl)
@@ -450,45 +535,95 @@ func cmdSnapshot(_ req: [String: Any]) {
 
     var elements: [[String: Any]] = []
     var refCounter = 0
+    var visitedCount = 0
     var truncated = false
+    var truncationReason: String? = nil
+
+    func currentLimitReason() -> String? {
+        if elements.count >= maxElements { return "maxElements" }
+        if visitedCount >= maxVisitedNodes { return "maxVisitedNodes" }
+        if (DispatchTime.now().uptimeNanoseconds - startNs) >= budgetNs { return "budgetMs" }
+        return nil
+    }
+
+    func markTruncated(_ reason: String) {
+        truncated = true
+        if truncationReason == nil { truncationReason = reason }
+    }
 
     func traverse(_ el: AXUIElement, path: [Int], depth: Int) {
-        if elements.count >= maxElements {
-            truncated = true
+        if let reason = currentLimitReason() {
+            markTruncated(reason)
             return
         }
         if depth > maxDepth { return }
+        visitedCount += 1
 
-        let role = axStringAttr(el, kAXRoleAttribute) ?? "AXUnknown"
-        let subrole = axStringAttr(el, kAXSubroleAttribute)
-        let title = axStringAttr(el, kAXTitleAttribute)
-        let desc = axStringAttr(el, kAXDescriptionAttribute)
-        let rawVal = axStringAttr(el, kAXValueAttribute)
+        let role: String
+        let subrole: String?
+        let title: String?
+        let desc: String?
+        let rawVal: String?
+        let placeholder: String?
+        let identifier: String?
+        let enabled: Bool
+        let focused: Bool
+        let frame: [String: Double]?
+
+        if let batch = axCopyMultiAttrs(el, snapshotBatchAttrs) {
+            role = extractString(batch[kAXRoleAttribute]) ?? "AXUnknown"
+            subrole = extractString(batch[kAXSubroleAttribute])
+            title = extractString(batch[kAXTitleAttribute])
+            desc = extractString(batch[kAXDescriptionAttribute])
+            rawVal = extractString(batch[kAXValueAttribute])
+            placeholder = extractString(batch[kAXPlaceholderValueAttribute])
+            identifier = extractString(batch[kAXIdentifierAttribute])
+            enabled = extractBool(batch[kAXEnabledAttribute]) ?? true
+            focused = extractBool(batch[kAXFocusedAttribute]) ?? false
+            frame = extractFrame(batch[kAXPositionAttribute], batch[kAXSizeAttribute])
+        } else {
+            role = axStringAttr(el, kAXRoleAttribute) ?? "AXUnknown"
+            subrole = axStringAttr(el, kAXSubroleAttribute)
+            title = axStringAttr(el, kAXTitleAttribute)
+            desc = axStringAttr(el, kAXDescriptionAttribute)
+            rawVal = axStringAttr(el, kAXValueAttribute)
+            placeholder = axStringAttr(el, kAXPlaceholderValueAttribute)
+            identifier = axStringAttr(el, kAXIdentifierAttribute)
+            enabled = axBoolAttr(el, kAXEnabledAttribute) ?? true
+            focused = axBoolAttr(el, kAXFocusedAttribute) ?? false
+            frame = axFrame(el)
+        }
+
         let value = rawVal.map { $0.count > 240 ? String($0.prefix(240)) + "…" : $0 }
-        let placeholder = axStringAttr(el, kAXPlaceholderValueAttribute)
-        let identifier = axStringAttr(el, kAXIdentifierAttribute)
-        let enabled = axBoolAttr(el, kAXEnabledAttribute) ?? true
-        let focused = axBoolAttr(el, kAXFocusedAttribute) ?? false
-        let frame = axFrame(el)
-        let actions = axActions(el)
+        let hasSize: Bool = {
+            guard let f = frame else { return true }
+            return (f["width"] ?? 0) > 0 && (f["height"] ?? 0) > 0
+        }()
+
+        let roleMatchesFilter = roleFilters.isEmpty || roleFilters.contains(role.lowercased())
+        let needActions = roleMatchesFilter && (hasSize || role == "AXWindow" || role == "AXSheet" || role == "AXMenuItem")
+        let actions = needActions ? axActions(el) : []
 
         let hasText = (title != nil) || (desc != nil) || (value != nil) || (placeholder != nil)
         let hasAction = !actions.filter { actionableActions.contains($0) }.isEmpty
         let isInteractiveRole = interactiveRoles.contains(role)
         let isInteractive = hasAction || isInteractiveRole || focused
 
-        let hasSize: Bool = {
-            guard let f = frame else { return true }
-            return (f["width"] ?? 0) > 0 && (f["height"] ?? 0) > 0
-        }()
-
-        let shouldInclude: Bool = {
+        var shouldInclude: Bool = {
+            if !roleMatchesFilter { return false }
             if !hasSize && role != "AXWindow" && role != "AXSheet" && role != "AXMenuItem" { return false }
             if interactiveOnly {
                 return (hasAction || (isInteractiveRole && (hasText || role == "AXTextField" || role == "AXTextArea" || role == "AXSearchField" || role == "AXCheckBox" || role == "AXPopUpButton")))
             }
             return role == "AXWindow" || role == "AXSheet" || hasAction || hasText || isInteractiveRole || focused
         }()
+
+        if shouldInclude && !filterNeedle.isEmpty {
+            let hay = [title, desc, value, placeholder, identifier].compactMap { $0 }.joined(separator: " ").lowercased()
+            if !hay.contains(filterNeedle) {
+                shouldInclude = false
+            }
+        }
 
         if shouldInclude {
             refCounter += 1
@@ -512,23 +647,30 @@ func cmdSnapshot(_ req: [String: Any]) {
             elements.append(node)
         }
 
+        if depth >= maxDepth { return }
+
+        let preChildReason = currentLimitReason()
         let children = axChildren(el)
+        if let reason = preChildReason {
+            if !children.isEmpty { markTruncated(reason) }
+            return
+        }
         for (i, child) in children.enumerated() {
-            if elements.count >= maxElements {
-                truncated = true
+            if let reason = currentLimitReason() {
+                markTruncated(reason)
                 break
             }
             traverse(child, path: path + [i], depth: depth + 1)
         }
         // Also traverse attached kAXSheetsAttribute sheets not exposed via axChildren(win)
-        if role == "AXWindow" && elements.count < maxElements {
+        if role == "AXWindow" {
             let attrSheets = (axCopyAttr(el, "AXSheets") as? [AXUIElement]) ?? []
             for (sIdx, sheet) in attrSheets.enumerated() {
-                if elements.count >= maxElements {
-                    truncated = true
+                if children.contains(where: { CFEqual($0, sheet) }) { continue }
+                if let reason = currentLimitReason() {
+                    markTruncated(reason)
                     break
                 }
-                if children.contains(where: { CFEqual($0, sheet) }) { continue }
                 traverse(sheet, path: path + [-1, sIdx], depth: depth + 1)
             }
         }
@@ -561,8 +703,9 @@ func cmdSnapshot(_ req: [String: Any]) {
         ]
     }
 
+    let elapsedMs = Int((DispatchTime.now().uptimeNanoseconds - startNs) / 1_000_000)
     let running = NSRunningApplication(processIdentifier: pid)
-    emitJSON([
+    var outPayload: [String: Any] = [
         "ok": true,
         "pid": pidInt,
         "appName": running?.localizedName ?? "",
@@ -573,9 +716,15 @@ func cmdSnapshot(_ req: [String: Any]) {
         "isolatedSheet": isolatedSheet,
         "focusedElement": jsonOrNull(focusedInfo),
         "truncated": truncated,
+        "visitedCount": visitedCount,
+        "elapsedMs": elapsedMs,
         "elementCount": elements.count,
         "elements": elements
-    ])
+    ]
+    if let reason = truncationReason {
+        outPayload["truncationReason"] = reason
+    }
+    emitJSON(outPayload)
 }
 
 func cmdAxAction(_ req: [String: Any]) {

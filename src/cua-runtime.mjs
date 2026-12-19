@@ -162,7 +162,7 @@ export function callHelper(subcmd, payload = {}, timeoutMs = 20000, callOpts = {
   });
 }
 
-function formatSnapshotSummary(snap, maxLines = 120) {
+function formatSnapshotSummary(snap, maxLines = 80) {
   const header = `App: ${snap.appName} (pid=${snap.pid}, bundle=${snap.bundleId || "n/a"}, active=${snap.active})`;
   const winLines = (snap.windows || []).map((w) => {
     const f = w.frame ? `${w.frame.x},${w.frame.y} ${w.frame.width}x${w.frame.height}` : "n/a";
@@ -290,6 +290,25 @@ const ROLE_ALIASES = {
   text: ["text", "axstatictext"],
   statictext: ["text", "axstatictext"]
 };
+
+function expandRoleFilters(roles) {
+  if (!Array.isArray(roles) || roles.length === 0) return [];
+  const expanded = new Set();
+  for (const raw of roles) {
+    const clean = String(raw || "").trim();
+    if (!clean) continue;
+    const lower = clean.toLowerCase();
+    const base = lower.replace(/^ax/, "");
+    expanded.add(clean);
+    expanded.add(base);
+    expanded.add(`ax${base}`);
+    const aliases = ROLE_ALIASES[base];
+    if (aliases) {
+      for (const a of aliases) expanded.add(a);
+    }
+  }
+  return [...expanded];
+}
 
 function matchesRole(elementRole, queryRole) {
   const role = String(elementRole || "").toLowerCase();
@@ -552,15 +571,20 @@ export class AppHandle {
   async snapshot(opts = {}) {
     this._assertAllowed();
     const t0 = Date.now();
+    const expandedRoles = expandRoleFilters(opts.roles);
     const snap = await callHelper("snapshot", {
       pid: this.pid,
       maxDepth: opts.maxDepth ?? 12,
       maxElements: opts.maxElements ?? 450,
+      maxVisitedNodes: opts.maxVisitedNodes ?? 3500,
+      budgetMs: opts.budgetMs ?? 3500,
       interactiveOnly: opts.interactiveOnly ?? false,
       windowIndex: opts.windowIndex,
       windowTitle: opts.windowTitle,
       windowId: opts.windowId,
-      sheetOnly: Boolean(opts.sheetOnly)
+      sheetOnly: Boolean(opts.sheetOnly),
+      ...(expandedRoles.length ? { roles: expandedRoles } : {}),
+      ...(typeof opts.filter === "string" && opts.filter.trim() ? { filter: opts.filter.trim() } : {})
     });
     if (!snap.ok) {
       throw new Error(snap.error || "Failed to capture accessibility snapshot");
@@ -575,11 +599,20 @@ export class AppHandle {
       this._byRef.set(h.ref, h);
       return h;
     });
-    appendHistory({ app: this.name, pid: this.pid, action: "snapshot", elementCount: snap.elementCount, ms: Date.now() - t0, ok: true });
+    appendHistory({
+      app: this.name,
+      pid: this.pid,
+      action: "snapshot",
+      elementCount: snap.elementCount,
+      ...(typeof snap.visitedCount === "number" ? { visitedCount: snap.visitedCount } : {}),
+      ...(snap.truncationReason ? { truncationReason: snap.truncationReason } : {}),
+      ms: Date.now() - t0,
+      ok: true
+    });
     return {
       ...snap,
       elements: this.elements,
-      summary: formatSnapshotSummary(snap, opts.maxSummaryLines ?? 120)
+      summary: formatSnapshotSummary(snap, opts.maxSummaryLines ?? 80)
     };
   }
 
@@ -941,9 +974,9 @@ export class AppHandle {
           const prevClip = await this._runtime.clipboard.read();
           try {
             await this._runtime.clipboard.write(str);
-            await this._runtime.sleep(60);
+            await this._runtime.sleep(35);
             const pasteRes = await callHelper("input", { op: "key", key: "v", modifiers: [PRIMARY_MODIFIER], ...targetPayload });
-            await this._runtime.sleep(120);
+            await this._runtime.sleep(75);
             if (opts.submit) {
               await callHelper("input", { op: "key", key: "enter", ...targetPayload });
             }
@@ -1154,6 +1187,7 @@ export class AppHandle {
 
   async ocr(opts = {}) {
     this._assertAllowed();
+    const t0 = Date.now();
     const level = opts.fast ? "fast" : String(opts.level || "accurate").toLowerCase();
     const ocrTimeoutMs = Math.max(5000, Number(opts.timeoutMs) || 45000);
     const shot = await this.screenshot({
@@ -1175,6 +1209,7 @@ export class AppHandle {
     }
     const ocrRes = await callHelper("ocr", ocrPayload, ocrTimeoutMs);
     if (!ocrRes.ok) throw new Error(ocrRes.error || "OCR failed");
+    appendHistory({ app: this.name, action: "ocr", level: ocrRes.level || level, count: ocrRes.count, ms: Date.now() - t0, ok: true });
     return {
       ok: true,
       windowTitle: shot.windowTitle,
@@ -1519,7 +1554,8 @@ export class CuaRuntime {
       lines.push("", `Browser Tabs (${browserTabs.length}):`);
       for (const t of browserTabs.slice(0, 30)) {
         const grp = t.groupId >= 0 ? ` [grp=${t.groupId}]` : "";
-        lines.push(`- [${t.browser}/${t.backend}] id=${t.id}${grp} "${t.title}" (${t.url})`);
+        const shortUrl = t.url && t.url.length > 140 ? t.url.slice(0, 140) + "…" : (t.url || "");
+        lines.push(`- [${t.browser}/${t.backend}] id=${t.id}${grp} "${t.title}" (${shortUrl})`);
       }
     }
     if (extStatus.connectedBrowsers.length > 0) {
@@ -1618,7 +1654,7 @@ export class CuaRuntime {
 
     if (opts.snapshot !== false && st.accessibilityTrusted) {
       try {
-        const snap = await handle.snapshot({ maxSummaryLines: 90 });
+        const snap = await handle.snapshot({ maxSummaryLines: 50 });
         if (!opts.quiet) outBlocks.push(snap.summary);
       } catch (err) {
         if (!opts.quiet) outBlocks.push(`Attached to ${handle.name} (pid=${handle.pid}), initial snapshot warning: ${err.message}`);
@@ -1733,7 +1769,8 @@ export class CuaRuntime {
     }
     out.push(`Browser: ${handle.appName} (${tabs.length} tabs)`);
     for (const t of tabs.slice(0, 20)) {
-      out.push(`- [${t.backend}] id=${t.id} "${t.title}" (${t.url})`);
+      const shortUrl = t.url && t.url.length > 140 ? t.url.slice(0, 140) + "…" : (t.url || "");
+      out.push(`- [${t.backend}] id=${t.id} "${t.title}" (${shortUrl})`);
     }
     const extConnected = tabs.some((t) => t.backend === "extension");
     const fallbackBackend = extConnected
