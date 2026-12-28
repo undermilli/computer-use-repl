@@ -1,4 +1,5 @@
 import Foundation
+import Darwin
 import AppKit
 import ApplicationServices
 import CoreGraphics
@@ -23,7 +24,29 @@ func readStdinJSON() -> [String: Any] {
     return dict
 }
 
+private let enhancedUIRestoreLock = NSLock()
+private var enhancedUIRestoreApps: [(pid: pid_t, element: AXUIElement)] = []
+private var enhancedUIRestorePids: Set<pid_t> = []
+
+func restoreEnhancedUI() {
+    enhancedUIRestoreLock.lock()
+    guard !enhancedUIRestoreApps.isEmpty else {
+        enhancedUIRestoreLock.unlock()
+        return
+    }
+    let toRestore = enhancedUIRestoreApps
+    enhancedUIRestoreApps.removeAll()
+    enhancedUIRestorePids.removeAll()
+    enhancedUIRestoreLock.unlock()
+    for entry in toRestore {
+        _ = AXUIElementSetAttributeValue(entry.element, "AXEnhancedUserInterface" as CFString, kCFBooleanFalse)
+        // Re-assert AXManualAccessibility so Electron <= 36 (where AXEnhancedUserInterface=false calls DisableAccessibility) stays accessible
+        _ = AXUIElementSetAttributeValue(entry.element, "AXManualAccessibility" as CFString, kCFBooleanTrue)
+    }
+}
+
 func emitJSON(_ value: Any, exitCode: Int32 = 0) -> Never {
+    restoreEnhancedUI()
     if JSONSerialization.isValidJSONObject(value),
        let data = try? JSONSerialization.data(withJSONObject: value, options: []),
        let str = String(data: data, encoding: .utf8) {
@@ -170,15 +193,44 @@ func axChildren(_ element: AXUIElement) -> [AXUIElement] {
     return []
 }
 
-func enableElectronAccessibility(_ appEl: AXUIElement) {
-    // Enable accessibility trees in Electron / Chromium apps without stealing focus
+@discardableResult
+func enableElectronAccessibility(_ appEl: AXUIElement, pid: pid_t, allowEnhancedFallback: Bool = false) -> Bool {
+    // Prefer AXManualAccessibility (Electron opt-in) + reading AXRole (Chromium kAXModeBasic opt-in)
+    // without mutating AppKit AXEnhancedUserInterface behavior.
     _ = AXUIElementSetAttributeValue(appEl, "AXManualAccessibility" as CFString, kCFBooleanTrue)
-    _ = AXUIElementSetAttributeValue(appEl, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue)
+    _ = axStringAttr(appEl, kAXRoleAttribute)
+    guard allowEnhancedFallback else { return false }
+    // Only temporarily enable AXEnhancedUserInterface if not already enabled (e.g. by VoiceOver/assistive tool),
+    // and always restore it to false before exiting in emitJSON() or on SIGTERM so AppKit/XPC services never retain it.
+    if axBoolAttr(appEl, "AXEnhancedUserInterface") == true {
+        return false
+    }
+    // Register BEFORE setting the attribute so even a slow .cannotComplete or SIGTERM mid-call still restores it.
+    enhancedUIRestoreLock.lock()
+    let inserted = enhancedUIRestorePids.insert(pid).inserted
+    if inserted {
+        enhancedUIRestoreApps.append((pid: pid, element: appEl))
+    }
+    enhancedUIRestoreLock.unlock()
+
+    let err = AXUIElementSetAttributeValue(appEl, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue)
+    if err == .success {
+        return true
+    }
+    if err == .attributeUnsupported || err == .illegalArgument || err == .invalidUIElement || err == .notImplemented {
+        if inserted {
+            enhancedUIRestoreLock.lock()
+            enhancedUIRestorePids.remove(pid)
+            enhancedUIRestoreApps.removeAll { $0.pid == pid }
+            enhancedUIRestoreLock.unlock()
+        }
+        return false
+    }
+    // Keep registered for .cannotComplete / other transient errors where the target app may still apply it asynchronously.
+    return false
 }
 
-func resolveElementByPath(pid: pid_t, path: [Int]) -> AXUIElement? {
-    let appEl = AXUIElementCreateApplication(pid)
-    enableElectronAccessibility(appEl)
+func walkElementPath(_ appEl: AXUIElement, path: [Int]) -> AXUIElement? {
     if path.isEmpty { return appEl }
 
     // First segment indexes into AXWindows (or children fallback)
@@ -212,6 +264,19 @@ func resolveElementByPath(pid: pid_t, path: [Int]) -> AXUIElement? {
         }
     }
     return current
+}
+
+func resolveElementByPath(pid: pid_t, path: [Int]) -> AXUIElement? {
+    let appEl = AXUIElementCreateApplication(pid)
+    enableElectronAccessibility(appEl, pid: pid, allowEnhancedFallback: false)
+    if let hit = walkElementPath(appEl, path: path) {
+        return hit
+    }
+    if enableElectronAccessibility(appEl, pid: pid, allowEnhancedFallback: true) {
+        usleep(30_000)
+        return walkElementPath(appEl, path: path)
+    }
+    return nil
 }
 
 func boundsMatchTarget(_ frame: [String: Double], _ target: CGRect) -> Bool {
@@ -432,7 +497,8 @@ func cmdSnapshot(_ req: [String: Any]) {
     let budgetNs = UInt64(budgetMs) * 1_000_000
 
     let appEl = AXUIElementCreateApplication(pid)
-    enableElectronAccessibility(appEl)
+    var enhancedFallbackTried = false
+    enableElectronAccessibility(appEl, pid: pid, allowEnhancedFallback: false)
 
     // Optionally match windowId bounds from CGWindowList
     var targetBounds: CGRect? = nil
@@ -448,7 +514,14 @@ func cmdSnapshot(_ req: [String: Any]) {
         }
     }
 
-    let windows = (axCopyAttr(appEl, kAXWindowsAttribute) as? [AXUIElement]) ?? []
+    var windows = (axCopyAttr(appEl, kAXWindowsAttribute) as? [AXUIElement]) ?? []
+    if windows.isEmpty {
+        enhancedFallbackTried = true
+        if enableElectronAccessibility(appEl, pid: pid, allowEnhancedFallback: true) {
+            usleep(40_000)
+            windows = (axCopyAttr(appEl, kAXWindowsAttribute) as? [AXUIElement]) ?? []
+        }
+    }
     var windowSummaries: [[String: Any]] = []
     var selectedWindowIndices: [Int] = []
     var selectedSheetRoots: [(element: AXUIElement, path: [Int], windowIndex: Int)] = []
@@ -679,14 +752,38 @@ func cmdSnapshot(_ req: [String: Any]) {
     let isolatedSheet = !selectedSheetRoots.isEmpty
     if isolatedSheet {
         selectedWindowIndices = Array(Set(selectedSheetRoots.map { $0.windowIndex })).sorted()
-        for sr in selectedSheetRoots {
-            traverse(sr.element, path: sr.path, depth: 0)
-        }
-    } else {
-        for idx in selectedWindowIndices {
-            if idx >= 0 && idx < windows.count {
-                traverse(windows[idx], path: [idx], depth: 0)
+    }
+    func runTraversal() {
+        if isolatedSheet {
+            for sr in selectedSheetRoots {
+                traverse(sr.element, path: sr.path, depth: 0)
             }
+        } else {
+            for idx in selectedWindowIndices {
+                if idx >= 0 && idx < windows.count {
+                    traverse(windows[idx], path: [idx], depth: 0)
+                }
+            }
+        }
+    }
+    runTraversal()
+
+    if !enhancedFallbackTried &&
+       !isolatedSheet &&
+       !selectedWindowIndices.isEmpty &&
+       !truncated &&
+       elements.count <= selectedWindowIndices.count &&
+       visitedCount <= selectedWindowIndices.count * 2 &&
+       (DispatchTime.now().uptimeNanoseconds - startNs) < (budgetNs / 2) {
+        enhancedFallbackTried = true
+        if enableElectronAccessibility(appEl, pid: pid, allowEnhancedFallback: true) {
+            usleep(40_000)
+            elements.removeAll()
+            refCounter = 0
+            visitedCount = 0
+            truncated = false
+            truncationReason = nil
+            runTraversal()
         }
     }
 
@@ -942,7 +1039,9 @@ func cmdWindowOp(_ req: [String: Any]) {
         let restoreFocus = (req["restoreFocus"] as? Bool) ?? false
         var cursorRestored = false
         var focusRestored = false
-        if restoreCursor, let x = req["x"] as? Double, let y = req["y"] as? Double {
+        if restoreCursor, let x = req["x"] as? Double, let y = req["y"] as? Double, x.isFinite, y.isFinite {
+            _ = CGAssociateMouseAndMouseCursorPosition(0)
+            defer { _ = CGAssociateMouseAndMouseCursorPosition(1) }
             let err = CGWarpMouseCursorPosition(CGPoint(x: x, y: y))
             cursorRestored = (err == .success)
         }
@@ -970,8 +1069,12 @@ func cmdWindowOp(_ req: [String: Any]) {
     }
     let pid = pid_t(pidInt)
     let appEl = AXUIElementCreateApplication(pid)
-    enableElectronAccessibility(appEl)
-    let windows = (axCopyAttr(appEl, kAXWindowsAttribute) as? [AXUIElement]) ?? []
+    enableElectronAccessibility(appEl, pid: pid, allowEnhancedFallback: false)
+    var windows = (axCopyAttr(appEl, kAXWindowsAttribute) as? [AXUIElement]) ?? []
+    if windows.isEmpty && enableElectronAccessibility(appEl, pid: pid, allowEnhancedFallback: true) {
+        usleep(30_000)
+        windows = (axCopyAttr(appEl, kAXWindowsAttribute) as? [AXUIElement]) ?? []
+    }
     let winIdx = (req["windowIndex"] as? Int) ?? 0
     let hasExplicitIdx = req["windowIndex"] is Int
     let targetTitle = req["windowTitle"] as? String
@@ -1131,6 +1234,19 @@ let keyCodeMap: [String: CGKeyCode] = [
     "up": 126, "arrowup": 126
 ]
 
+private var mouseEventSeq: Int64 = Int64(getpid() & 0x7FFF) << 16
+
+func nextMouseEventNumber() -> Int64 {
+    mouseEventSeq &+= 1
+    return mouseEventSeq
+}
+
+func makePrivateEventSource() -> CGEventSource? {
+    guard let src = CGEventSource(stateID: .privateState) else { return nil }
+    src.localEventsSuppressionInterval = 0.0
+    return src
+}
+
 func postEvent(_ event: CGEvent, targetPid: pid_t?) {
     if let pid = targetPid, pid > 0 {
         event.postToPid(pid)
@@ -1139,8 +1255,8 @@ func postEvent(_ event: CGEvent, targetPid: pid_t?) {
     }
 }
 
-func postKey(_ keyCode: CGKeyCode, flags: CGEventFlags = [], targetPid: pid_t? = nil) {
-    let src = CGEventSource(stateID: .hidSystemState)
+func postKey(_ keyCode: CGKeyCode, flags: CGEventFlags = [], targetPid: pid_t? = nil, source: CGEventSource? = nil) {
+    let src = source ?? makePrivateEventSource()
     if let down = CGEvent(keyboardEventSource: src, virtualKey: keyCode, keyDown: true) {
         down.flags = flags
         postEvent(down, targetPid: targetPid)
@@ -1233,7 +1349,7 @@ func cmdInput(_ req: [String: Any]) {
     let targetPid: pid_t? = (delivery == "pid") ? (req["pid"] as? Int).map { pid_t($0) } : nil
     let guardFg = (req["guardForeground"] as? Bool) ?? true
     let prevFrontPid: pid_t? = (targetPid != nil && guardFg) ? NSWorkspace.shared.frontmostApplication?.processIdentifier : nil
-    let src = CGEventSource(stateID: .hidSystemState)
+    let src = makePrivateEventSource()
 
     switch op {
     case "move":
@@ -1272,15 +1388,18 @@ func cmdInput(_ req: [String: Any]) {
         }
 
         for clickState in 1...count {
+            let evNum = nextMouseEventNumber()
             if let down = CGEvent(mouseEventSource: src, mouseType: downType, mouseCursorPosition: pt, mouseButton: btn) {
                 down.flags = mods
                 down.setIntegerValueField(.mouseEventClickState, value: Int64(clickState))
+                down.setIntegerValueField(.mouseEventNumber, value: evNum)
                 postEvent(down, targetPid: targetPid)
             }
             usleep(22_000)
             if let up = CGEvent(mouseEventSource: src, mouseType: upType, mouseCursorPosition: pt, mouseButton: btn) {
                 up.flags = mods
                 up.setIntegerValueField(.mouseEventClickState, value: Int64(clickState))
+                up.setIntegerValueField(.mouseEventNumber, value: evNum)
                 postEvent(up, targetPid: targetPid)
             }
             if clickState < count { usleep(35_000) }
@@ -1301,7 +1420,10 @@ func cmdInput(_ req: [String: Any]) {
             CGEvent(mouseEventSource: src, mouseType: .mouseMoved, mouseCursorPosition: startPt, mouseButton: .left)?.post(tap: .cghidEventTap)
             usleep(20_000)
         }
+        let dragEvNum = nextMouseEventNumber()
         if let down = CGEvent(mouseEventSource: src, mouseType: .leftMouseDown, mouseCursorPosition: startPt, mouseButton: .left) {
+            down.setIntegerValueField(.mouseEventClickState, value: 1)
+            down.setIntegerValueField(.mouseEventNumber, value: dragEvNum)
             postEvent(down, targetPid: targetPid)
         }
         usleep(30_000)
@@ -1309,11 +1431,14 @@ func cmdInput(_ req: [String: Any]) {
             let t = Double(i) / Double(steps)
             let pt = CGPoint(x: fx + (tx - fx) * t, y: fy + (ty - fy) * t)
             if let dragEv = CGEvent(mouseEventSource: src, mouseType: .leftMouseDragged, mouseCursorPosition: pt, mouseButton: .left) {
+                dragEv.setIntegerValueField(.mouseEventNumber, value: dragEvNum)
                 postEvent(dragEv, targetPid: targetPid)
             }
             usleep(useconds_t((durationMs * 1000) / steps))
         }
         if let up = CGEvent(mouseEventSource: src, mouseType: .leftMouseUp, mouseCursorPosition: endPt, mouseButton: .left) {
+            up.setIntegerValueField(.mouseEventClickState, value: 1)
+            up.setIntegerValueField(.mouseEventNumber, value: dragEvNum)
             postEvent(up, targetPid: targetPid)
         }
         emitInputResult(["ok": true, "op": op, "delivery": targetPid != nil ? "pid" : "hid"], prevPid: prevFrontPid, targetPid: targetPid)
@@ -1342,9 +1467,9 @@ func cmdInput(_ req: [String: Any]) {
         let delayMs = max(0, min(200, (req["delayMs"] as? Int) ?? 8))
         for scalar in text.unicodeScalars {
             if scalar == "\n" {
-                postKey(36, targetPid: targetPid)
+                postKey(36, targetPid: targetPid, source: src)
             } else if scalar == "\t" {
-                postKey(48, targetPid: targetPid)
+                postKey(48, targetPid: targetPid, source: src)
             } else {
                 var utf16 = Array(String(scalar).utf16)
                 if let down = CGEvent(keyboardEventSource: src, virtualKey: 0, keyDown: true) {
@@ -1371,7 +1496,7 @@ func cmdInput(_ req: [String: Any]) {
             emitError("Unsupported key: \(keyName)", code: "ERR_UNKNOWN_KEY")
         }
         for _ in 0..<repeatCount {
-            postKey(code, flags: mods, targetPid: targetPid)
+            postKey(code, flags: mods, targetPid: targetPid, source: src)
             if repeatCount > 1 { usleep(25_000) }
         }
         emitInputResult(["ok": true, "op": op, "key": normalized, "delivery": targetPid != nil ? "pid" : "hid"], prevPid: prevFrontPid, targetPid: targetPid)
@@ -1882,6 +2007,15 @@ func cmdClipboard(_ req: [String: Any]) {
 }
 
 // MARK: - Main Entrypoint
+
+// Ensure AXEnhancedUserInterface is restored even when killed by parent timeout (SIGTERM)
+signal(SIGTERM, SIG_IGN)
+let sigtermSource = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .global(qos: .userInitiated))
+sigtermSource.setEventHandler {
+    restoreEnhancedUI()
+    _exit(143)
+}
+sigtermSource.resume()
 
 let args = CommandLine.arguments
 guard args.count >= 2 else {

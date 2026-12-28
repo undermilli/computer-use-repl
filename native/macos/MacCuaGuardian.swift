@@ -182,7 +182,7 @@ class GuardianAppDelegate: NSObject, NSApplicationDelegate {
 
     private func resetIdleTimer() {
         idleTimer?.invalidate()
-        idleTimer = Timer.scheduledTimer(withTimeInterval: 180.0, repeats: false) { [weak self] _ in
+        idleTimer = Timer.scheduledTimer(withTimeInterval: 60.0, repeats: false) { [weak self] _ in
             self?.deactivateSession()
         }
     }
@@ -359,6 +359,7 @@ class GuardianAppDelegate: NSObject, NSApplicationDelegate {
         let cmd = (dict["cmd"] as? String) ?? ""
         switch cmd {
         case "ping":
+            if isActive { resetIdleTimer() }
             return ["ok": true, "pid": Int(ProcessInfo.processInfo.processIdentifier), "active": isActive]
         case "session_start", "status":
             let title = dict["title"] as? String

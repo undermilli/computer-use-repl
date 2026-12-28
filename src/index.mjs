@@ -2,7 +2,6 @@
 import vm from "node:vm";
 import fs from "node:fs";
 import util from "node:util";
-import { AsyncLocalStorage } from "node:async_hooks";
 import * as acorn from "acorn";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
@@ -11,12 +10,13 @@ import { CuaRuntime } from "./cua-runtime.mjs";
 import { closeAllBrowserCdpClients } from "./browser-bridge.mjs";
 import { startExtensionBridge, stopExtensionBridge } from "./extension-bridge.mjs";
 import {
+  execStore,
   notifySessionStart,
   notifyTurnEnded,
+  sendGuardianCommand,
   clearCancelFlag
 } from "./guardian-client.mjs";
 
-const execBufferStore = new AsyncLocalStorage();
 let activeExecutions = 0;
 
 const OUTPUT_CHAR_LIMIT = Number(
@@ -147,7 +147,7 @@ class PersistentReplSession {
   reset() {
     this._currentTexts = [];
     this._currentImages = [];
-    const activeBuf = () => execBufferStore.getStore() || { texts: this._currentTexts, images: this._currentImages };
+    const activeBuf = () => execStore.getStore() || { texts: this._currentTexts, images: this._currentImages };
     this._sink = {
       write: (val) => {
         activeBuf().texts.push(formatValue(val));
@@ -210,14 +210,18 @@ class PersistentReplSession {
   }
 
   async execute(code, title = "") {
-    const buf = { texts: [], images: [] };
-    return execBufferStore.run(buf, async () => {
+    const buf = { texts: [], images: [], aborted: false };
+    return execStore.run(buf, async () => {
       this.context.__cuaLastValue = undefined;
       if (activeExecutions === 0) {
         clearCancelFlag();
       }
       activeExecutions += 1;
       await notifySessionStart(title || `Running computer-use script (${this.sessionId})`);
+      const heartbeat = setInterval(() => {
+        void sendGuardianCommand({ cmd: "ping" }, 400).catch(() => {});
+      }, 15000);
+      heartbeat.unref?.();
 
       let lastVal;
       let execError = null;
@@ -226,20 +230,26 @@ class PersistentReplSession {
         const transformed = transformForPersistentAsyncRepl(code);
         const script = new vm.Script(transformed, { filename: `computer-use-repl-${this.sessionId}.js` });
         const promise = script.runInContext(this.context);
+        // Prevent unhandled rejection if the timed-out script later throws EXEC_TIMEOUT_ABORTED
+        promise.catch(() => {});
         lastVal = await Promise.race([
           promise,
           new Promise((_, reject) => {
-            timeoutHandle = setTimeout(
-              () => reject(new Error(`Execution timed out after ${DEFAULT_EXEC_TIMEOUT_MS}ms`)),
-              DEFAULT_EXEC_TIMEOUT_MS
-            );
+            timeoutHandle = setTimeout(() => {
+              buf.aborted = true;
+              reject(new Error(`Execution timed out after ${DEFAULT_EXEC_TIMEOUT_MS}ms`));
+            }, DEFAULT_EXEC_TIMEOUT_MS);
           })
         ]);
       } catch (err) {
         execError = err;
       } finally {
+        clearInterval(heartbeat);
         if (timeoutHandle) clearTimeout(timeoutHandle);
         activeExecutions = Math.max(0, activeExecutions - 1);
+        if (execError && activeExecutions === 0) {
+          await notifyTurnEnded().catch(() => {});
+        }
       }
 
       // If nothing was written explicitly and a trailing expression returned a useful value, show it
@@ -320,7 +330,7 @@ If context was compacted mid-task, call \`await cua.rewriteDocumentation()\`.
 For required manual user steps (login, 2FA, CAPTCHA, payment), call \`await cua.requestTakeover(reason)\` and wait for the user.`;
 
 const server = new Server(
-  { name: "computer-use-repl", version: "1.1.12" },
+  { name: "computer-use-repl", version: "1.1.13" },
   { capabilities: { tools: {} } }
 );
 

@@ -16,7 +16,7 @@ import {
 
 export { OFFICIAL_EXTENSION_ID, EXTENSION_STORE_URL };
 
-const BRIDGE_VERSION = "1.1.12";
+const BRIDGE_VERSION = "1.1.13";
 
 const WS_MAGIC = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 const MAX_FRAME_BYTES = 32 * 1024 * 1024; // 32 MiB (large full-page PNG screenshots)

@@ -3,6 +3,9 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
+import { AsyncLocalStorage } from "node:async_hooks";
+
+export const execStore = new AsyncLocalStorage();
 
 export const IS_WINDOWS = process.platform === "win32";
 export const IS_MACOS = process.platform === "darwin";
@@ -158,6 +161,7 @@ export function isCursorOverlayDisabled() {
 }
 
 export async function glideCursor(x, y, title = "", target = {}) {
+  if (isCanceled() || execStore.getStore()?.aborted) return;
   if (isOverlayDisabled() || isCursorOverlayDisabled()) return;
   const payload = { cmd: "cursor_move", x, y, title };
   if (target?.windowId) payload.windowId = target.windowId;
@@ -167,6 +171,7 @@ export async function glideCursor(x, y, title = "", target = {}) {
 }
 
 export async function pulseClick(x, y, title = "", target = {}) {
+  if (isCanceled() || execStore.getStore()?.aborted) return;
   if (isOverlayDisabled() || isCursorOverlayDisabled()) return;
   const payload = { cmd: "cursor_click", x, y, title };
   if (target?.windowId) payload.windowId = target.windowId;
@@ -193,6 +198,11 @@ export function assertNotCanceled() {
   if (isCanceled()) {
     const err = new Error("CANCELED_BY_USER: Computer use action was canceled via Esc key.");
     err.code = "CANCELED_BY_USER";
+    throw err;
+  }
+  if (execStore.getStore()?.aborted) {
+    const err = new Error("EXEC_TIMEOUT_ABORTED: Computer use execution was aborted after timeout.");
+    err.code = "EXEC_TIMEOUT_ABORTED";
     throw err;
   }
 }

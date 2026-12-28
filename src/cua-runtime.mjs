@@ -124,23 +124,34 @@ export function callHelper(subcmd, payload = {}, timeoutMs = 20000, callOpts = {
     let stdout = "";
     let stderr = "";
     let finished = false;
+    let killTimer = null;
 
     const timer = setTimeout(() => {
       if (finished) return;
       finished = true;
-      try { child.kill("SIGKILL"); } catch {}
+      try {
+        child.kill(IS_WINDOWS ? "SIGKILL" : "SIGTERM");
+      } catch {}
+      if (!IS_WINDOWS) {
+        killTimer = setTimeout(() => {
+          try { child.kill("SIGKILL"); } catch {}
+        }, 1000);
+        killTimer.unref?.();
+      }
       reject(new Error(`${HELPER_NAME} ${subcmd} timed out after ${timeoutMs}ms`));
     }, timeoutMs);
 
     child.stdout.on("data", (d) => { stdout += d.toString("utf8"); });
     child.stderr.on("data", (d) => { stderr += d.toString("utf8"); });
     child.on("error", (err) => {
+      if (killTimer) clearTimeout(killTimer);
       if (finished) return;
       finished = true;
       clearTimeout(timer);
       reject(err);
     });
     child.on("close", (code, signal) => {
+      if (killTimer) clearTimeout(killTimer);
       if (finished) return;
       finished = true;
       clearTimeout(timer);

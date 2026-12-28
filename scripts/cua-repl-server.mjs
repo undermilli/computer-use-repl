@@ -7256,7 +7256,6 @@ var require_dist = __commonJS({
 import vm from "node:vm";
 import fs6 from "node:fs";
 import util from "node:util";
-import { AsyncLocalStorage } from "node:async_hooks";
 
 // node_modules/acorn/dist/acorn.mjs
 var astralIdentifierCodes = [509, 0, 227, 0, 150, 4, 294, 9, 1368, 2, 2, 1, 6, 3, 41, 2, 5, 0, 166, 1, 574, 3, 9, 9, 7, 9, 32, 4, 318, 1, 31, 4, 33, 15, 71, 10, 50, 3, 123, 2, 54, 14, 32, 10, 3, 1, 11, 3, 46, 10, 8, 0, 46, 9, 7, 2, 37, 13, 2, 9, 6, 1, 45, 0, 13, 2, 49, 13, 9, 3, 2, 11, 83, 11, 7, 0, 3, 0, 158, 11, 6, 9, 7, 3, 56, 1, 2, 6, 3, 1, 3, 2, 10, 0, 11, 1, 3, 6, 4, 4, 68, 8, 2, 0, 3, 0, 2, 3, 2, 4, 2, 0, 15, 1, 83, 17, 10, 9, 5, 0, 82, 19, 13, 9, 214, 6, 3, 8, 28, 1, 83, 16, 16, 9, 82, 12, 9, 9, 7, 19, 58, 14, 5, 9, 243, 14, 166, 9, 71, 5, 2, 1, 3, 3, 2, 0, 2, 1, 13, 9, 120, 6, 3, 6, 4, 0, 29, 9, 41, 6, 2, 3, 9, 0, 10, 10, 47, 15, 199, 7, 137, 9, 54, 7, 2, 7, 17, 9, 57, 21, 2, 13, 123, 5, 4, 0, 2, 1, 2, 6, 2, 0, 9, 9, 49, 4, 2, 1, 2, 4, 9, 9, 55, 9, 7, 0, 259, 3, 10, 1, 2, 0, 49, 6, 4, 4, 14, 10, 5350, 0, 7, 14, 11465, 27, 2343, 9, 87, 9, 39, 4, 60, 6, 26, 9, 535, 9, 470, 0, 2, 54, 8, 3, 82, 0, 12, 1, 19628, 1, 4178, 9, 519, 45, 3, 22, 481, 1, 61, 4, 4, 5, 9, 7, 3, 6, 31, 3, 149, 2, 12, 2, 9, 1, 3, 0, 33, 1, 1357, 49, 513, 54, 5, 49, 9, 0, 15, 0, 23, 4, 2, 14, 1361, 6, 2, 16, 3, 6, 2, 1, 2, 4, 101, 0, 161, 6, 10, 9, 357, 0, 62, 13, 499, 13, 245, 1, 2, 9, 233, 0, 3, 0, 8, 1, 6, 0, 475, 6, 110, 6, 6, 9, 4759, 9, 787719, 239];
@@ -22784,6 +22783,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
+import { AsyncLocalStorage } from "node:async_hooks";
+var execStore = new AsyncLocalStorage();
 var IS_WINDOWS = process.platform === "win32";
 var IS_MACOS = process.platform === "darwin";
 var STATE_DIR = process.env.CUA_REPL_STATE_DIR || process.env.MAC_CUA_STATE_DIR || process.env.PLUGIN_DATA || path.join(os.homedir(), ".computer-use-repl");
@@ -22900,6 +22901,7 @@ function isCursorOverlayDisabled() {
   return process.env.CUA_REPL_NO_CURSOR === "1" || process.env.CUA_REPL_NO_CURSOR === "true" || process.env.AGY_CUA_NO_CURSOR === "1" || process.env.AGY_CUA_NO_CURSOR === "true" || process.env.MAC_CUA_NO_CURSOR === "1" || process.env.MAC_CUA_NO_CURSOR === "true";
 }
 async function glideCursor(x, y, title = "", target = {}) {
+  if (isCanceled() || execStore.getStore()?.aborted) return;
   if (isOverlayDisabled() || isCursorOverlayDisabled()) return;
   const payload = { cmd: "cursor_move", x, y, title };
   if (target?.windowId) payload.windowId = target.windowId;
@@ -22908,6 +22910,7 @@ async function glideCursor(x, y, title = "", target = {}) {
   });
 }
 async function pulseClick(x, y, title = "", target = {}) {
+  if (isCanceled() || execStore.getStore()?.aborted) return;
   if (isOverlayDisabled() || isCursorOverlayDisabled()) return;
   const payload = { cmd: "cursor_click", x, y, title };
   if (target?.windowId) payload.windowId = target.windowId;
@@ -22931,6 +22934,11 @@ function assertNotCanceled() {
   if (isCanceled()) {
     const err = new Error("CANCELED_BY_USER: Computer use action was canceled via Esc key.");
     err.code = "CANCELED_BY_USER";
+    throw err;
+  }
+  if (execStore.getStore()?.aborted) {
+    const err = new Error("EXEC_TIMEOUT_ABORTED: Computer use execution was aborted after timeout.");
+    err.code = "EXEC_TIMEOUT_ABORTED";
     throw err;
   }
 }
@@ -23453,7 +23461,7 @@ function registerAllowedExtensionId(rawId, { port = 19222, version: version3 = "
 }
 
 // extension-bridge.mjs
-var BRIDGE_VERSION = "1.1.12";
+var BRIDGE_VERSION = "1.1.13";
 var WS_MAGIC = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 var MAX_FRAME_BYTES = 32 * 1024 * 1024;
 var DEFAULT_PORT = 19222;
@@ -26542,12 +26550,22 @@ function callHelper(subcmd, payload = {}, timeoutMs = 2e4, callOpts = {}) {
     let stdout = "";
     let stderr = "";
     let finished = false;
+    let killTimer = null;
     const timer = setTimeout(() => {
       if (finished) return;
       finished = true;
       try {
-        child.kill("SIGKILL");
+        child.kill(IS_WINDOWS ? "SIGKILL" : "SIGTERM");
       } catch {
+      }
+      if (!IS_WINDOWS) {
+        killTimer = setTimeout(() => {
+          try {
+            child.kill("SIGKILL");
+          } catch {
+          }
+        }, 1e3);
+        killTimer.unref?.();
       }
       reject(new Error(`${HELPER_NAME} ${subcmd} timed out after ${timeoutMs}ms`));
     }, timeoutMs);
@@ -26558,12 +26576,14 @@ function callHelper(subcmd, payload = {}, timeoutMs = 2e4, callOpts = {}) {
       stderr += d.toString("utf8");
     });
     child.on("error", (err) => {
+      if (killTimer) clearTimeout(killTimer);
       if (finished) return;
       finished = true;
       clearTimeout(timer);
       reject(err);
     });
     child.on("close", (code, signal) => {
+      if (killTimer) clearTimeout(killTimer);
       if (finished) return;
       finished = true;
       clearTimeout(timer);
@@ -28077,7 +28097,6 @@ Control has been returned to the user and the CUA overlay is hidden. Ask the use
 };
 
 // index.mjs
-var execBufferStore = new AsyncLocalStorage();
 var activeExecutions = 0;
 var OUTPUT_CHAR_LIMIT = Number(
   process.env.CUA_REPL_OUTPUT_CHAR_LIMIT || process.env.MAC_CUA_OUTPUT_CHAR_LIMIT || 65e3
@@ -28181,7 +28200,7 @@ var PersistentReplSession = class {
   reset() {
     this._currentTexts = [];
     this._currentImages = [];
-    const activeBuf = () => execBufferStore.getStore() || { texts: this._currentTexts, images: this._currentImages };
+    const activeBuf = () => execStore.getStore() || { texts: this._currentTexts, images: this._currentImages };
     this._sink = {
       write: (val) => {
         activeBuf().texts.push(formatValue(val));
@@ -28239,14 +28258,19 @@ var PersistentReplSession = class {
     this.context.globalThis = this.context;
   }
   async execute(code, title = "") {
-    const buf = { texts: [], images: [] };
-    return execBufferStore.run(buf, async () => {
+    const buf = { texts: [], images: [], aborted: false };
+    return execStore.run(buf, async () => {
       this.context.__cuaLastValue = void 0;
       if (activeExecutions === 0) {
         clearCancelFlag();
       }
       activeExecutions += 1;
       await notifySessionStart(title || `Running computer-use script (${this.sessionId})`);
+      const heartbeat = setInterval(() => {
+        void sendGuardianCommand({ cmd: "ping" }, 400).catch(() => {
+        });
+      }, 15e3);
+      heartbeat.unref?.();
       let lastVal;
       let execError = null;
       let timeoutHandle = null;
@@ -28254,20 +28278,27 @@ var PersistentReplSession = class {
         const transformed = transformForPersistentAsyncRepl(code);
         const script = new vm.Script(transformed, { filename: `computer-use-repl-${this.sessionId}.js` });
         const promise = script.runInContext(this.context);
+        promise.catch(() => {
+        });
         lastVal = await Promise.race([
           promise,
           new Promise((_, reject) => {
-            timeoutHandle = setTimeout(
-              () => reject(new Error(`Execution timed out after ${DEFAULT_EXEC_TIMEOUT_MS}ms`)),
-              DEFAULT_EXEC_TIMEOUT_MS
-            );
+            timeoutHandle = setTimeout(() => {
+              buf.aborted = true;
+              reject(new Error(`Execution timed out after ${DEFAULT_EXEC_TIMEOUT_MS}ms`));
+            }, DEFAULT_EXEC_TIMEOUT_MS);
           })
         ]);
       } catch (err) {
         execError = err;
       } finally {
+        clearInterval(heartbeat);
         if (timeoutHandle) clearTimeout(timeoutHandle);
         activeExecutions = Math.max(0, activeExecutions - 1);
+        if (execError && activeExecutions === 0) {
+          await notifyTurnEnded().catch(() => {
+          });
+        }
       }
       if (!execError && buf.texts.length === 0 && lastVal !== void 0 && typeof lastVal !== "function") {
         if (lastVal && lastVal._runtime && lastVal.pid) {
@@ -28331,7 +28362,7 @@ Use \`nodeRepl.write(value)\` to emit extra text and \`await nodeRepl.emitImage(
 If context was compacted mid-task, call \`await cua.rewriteDocumentation()\`.
 For required manual user steps (login, 2FA, CAPTCHA, payment), call \`await cua.requestTakeover(reason)\` and wait for the user.`;
 var server = new Server(
-  { name: "computer-use-repl", version: "1.1.12" },
+  { name: "computer-use-repl", version: "1.1.13" },
   { capabilities: { tools: {} } }
 );
 startExtensionBridge();
