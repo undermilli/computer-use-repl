@@ -3648,6 +3648,11 @@ namespace WinCuaHelper
             long? windowIdOpt = GetNullableLong(req, "windowId");
             int displayIndex = GetInt(req, "displayIndex", 0);
             int maxDimension = GetInt(req, "maxDimension", 1600);
+            string formatStr = (GetString(req, "format", "png") ?? "png").Trim().ToLowerInvariant();
+            bool isJpeg = (formatStr == "jpeg" || formatStr == "jpg");
+            double? qualityOpt = GetNullableDouble(req, "quality");
+            double qRaw = (qualityOpt.HasValue && !double.IsNaN(qualityOpt.Value) && !double.IsInfinity(qualityOpt.Value)) ? qualityOpt.Value : 0.75;
+            long jpegQuality = Math.Max(10L, Math.Min(100L, (long)Math.Round(qRaw <= 1.0 ? qRaw * 100.0 : qRaw)));
             string outputPath = GetString(req, "outputPath");
             bool includeBase64 = GetBool(req, "includeBase64", true);
             var cropDict = GetDict(req, "crop");
@@ -3737,19 +3742,21 @@ namespace WinCuaHelper
                     {
                         double sx = bmp.Width / Math.Max(1.0, logW);
                         double sy = bmp.Height / Math.Max(1.0, logH);
-                        int px = Math.Max(0, (int)Math.Round(cx.Value * sx));
-                        int py = Math.Max(0, (int)Math.Round(cy.Value * sy));
-                        int pw = Math.Max(1, Math.Min(bmp.Width - px, (int)Math.Round(cw.Value * sx)));
-                        int ph = Math.Max(1, Math.Min(bmp.Height - py, (int)Math.Round(ch.Value * sy)));
+                        int px = Math.Max(0, Math.Min(bmp.Width, (int)Math.Round(cx.Value * sx)));
+                        int py = Math.Max(0, Math.Min(bmp.Height, (int)Math.Round(cy.Value * sy)));
+                        int pRight = Math.Max(px, Math.Min(bmp.Width, (int)Math.Round((cx.Value + cw.Value) * sx)));
+                        int pBottom = Math.Max(py, Math.Min(bmp.Height, (int)Math.Round((cy.Value + ch.Value) * sy)));
+                        int pw = pRight - px;
+                        int ph = pBottom - py;
                         if (pw > 1 && ph > 1)
                         {
                             var cropped = bmp.Clone(new Rectangle(px, py, pw, ph), PixelFormat.Format32bppArgb);
                             bmp.Dispose();
                             bmp = cropped;
-                            logX += cx.Value;
-                            logY += cy.Value;
-                            logW = cw.Value;
-                            logH = ch.Value;
+                            logX += px / sx;
+                            logY += py / sy;
+                            logW = pw / sx;
+                            logH = ph / sy;
                         }
                     }
                 }
@@ -3761,18 +3768,47 @@ namespace WinCuaHelper
                     DrawAnnotations(bmp, logX, logY, logW, logH, annotations);
                 }
 
-                byte[] pngBytes;
+                byte[] imgBytes;
+                string mimeType = isJpeg ? "image/jpeg" : "image/png";
                 using (var ms = new MemoryStream())
                 {
-                    bmp.Save(ms, ImageFormat.Png);
-                    pngBytes = ms.ToArray();
+                    if (isJpeg)
+                    {
+                        ImageCodecInfo jpegCodec = null;
+                        foreach (var codec in ImageCodecInfo.GetImageEncoders())
+                        {
+                            if (string.Equals(codec.MimeType, "image/jpeg", StringComparison.OrdinalIgnoreCase))
+                            {
+                                jpegCodec = codec;
+                                break;
+                            }
+                        }
+                        if (jpegCodec != null)
+                        {
+                            using (var ep = new EncoderParameters(1))
+                            using (var p = new EncoderParameter(System.Drawing.Imaging.Encoder.Quality, jpegQuality))
+                            {
+                                ep.Param[0] = p;
+                                bmp.Save(ms, jpegCodec, ep);
+                            }
+                        }
+                        else
+                        {
+                            bmp.Save(ms, ImageFormat.Jpeg);
+                        }
+                    }
+                    else
+                    {
+                        bmp.Save(ms, ImageFormat.Png);
+                    }
+                    imgBytes = ms.ToArray();
                 }
 
                 if (!string.IsNullOrEmpty(outputPath))
                 {
                     string dir = Path.GetDirectoryName(outputPath);
                     if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
-                    File.WriteAllBytes(outputPath, pngBytes);
+                    File.WriteAllBytes(outputPath, imgBytes);
                 }
 
                 var result = new Dictionary<string, object>();
@@ -3782,13 +3818,14 @@ namespace WinCuaHelper
                 result["windowTitle"] = resolvedTitle;
                 result["imageWidth"] = bmp.Width;
                 result["imageHeight"] = bmp.Height;
+                result["mimeType"] = mimeType;
                 result["logicalBounds"] = new Dictionary<string, object>
                 {
                     { "x", logX }, { "y", logY }, { "width", logW }, { "height", logH }
                 };
-                result["bytes"] = pngBytes.Length;
+                result["bytes"] = imgBytes.Length;
                 if (!string.IsNullOrEmpty(outputPath)) result["outputPath"] = outputPath;
-                if (includeBase64) result["base64"] = Convert.ToBase64String(pngBytes);
+                if (includeBase64) result["base64"] = Convert.ToBase64String(imgBytes);
                 EmitJson(result);
             }
             finally

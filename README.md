@@ -34,6 +34,7 @@ Designed for Antigravity (local desktop App, CLI, and IDE) and also usable with 
   - **Full Unicode & Clipboard-Safe Paste (`app.paste(text)` / `{ paste: true }`)**: Supports full Unicode/CJK typing (`KEYEVENTF_UNICODE` on Windows, Unicode `CGEvent` on macOS), plus clipboard-preserving paste (`Ctrl+V` on Windows, `Cmd+V` on macOS) for custom-IME editors (such as Hancom Office HWP or Microsoft Office).
 - **Background Window Capture + Clean Set-of-Mark**: Captures individual windows even when occluded (`ScreenCaptureKit` on macOS, `PrintWindow` `PW_RENDERFULLCONTENT` on Windows). `annotate: true` draws collision-avoided `@eN` boxes on clickable/input controls only.
 - **Multilingual Built-in OCR**: Uses Apple `VNRecognizeTextRequest` on macOS and WinRT `Windows.Media.Ocr.OcrEngine` on Windows (`en-US`, `ko-KR`, configurable) to extract text and screen coordinates for canvas/custom UIs.
+- **Optional Fast Visual Grounding (Jev · Opt-In, macOS & Windows)**: Works **100% locally with zero API keys by default**. Power users who optionally configure a [TypeSafe AI](https://typesafe.ai) Jev API key unlock `app.locateVisual(queryOrMap)`, `app.clickVisual(query)`, and `app.waitForVisual(condition)` (~350ms batched visual targeting and state checks inside a single `js` turn, with automatic `confidence >= 0.55` safety cutoff to prevent misclicks). Configure identically on macOS and Windows via environment variable (`TYPESAFE_API_KEY` / `CUA_REPL_JEV_API_KEY`) or the authenticated localhost settings page (`cua.getSettingsUrl()` / `cua.openSettings()`).
 - **Agent Cursor Overlay (Z-Order Sandwiched) & `Esc` Emergency Cancel**: The top status pill (`MacCuaGuardian.app` on macOS, `WinCuaGuardian.exe` on Windows) listens for `Esc` **only** while an active turn is running and auto-cleans via `turn_ended` and the `Stop` hook. The click-through agent cursor is placed **directly above the target window (behind the user's active window)** — hidden when the target is minimized or on another Space, and auto-hidden after 2.5s of cursor idle (set `CUA_REPL_NO_CURSOR=1` to hide the cursor while keeping the banner & `Esc` cancel).
 - **Zero `npm install`, Zero Heavy SDK Friction**: Ships a single bundled ESM server (`scripts/cua-repl-server.mjs`) and compiles native binaries automatically on first run into your writable plugin data directory (`swiftc` on macOS; built-in Windows .NET Framework `csc.exe` or `dotnet` on Windows — no Visual Studio or Windows SDK required).
 - **Zero-Focus Browser Coordination (Tab-Group Extension + CDP)**: Ships a companion MV3 Chromium extension ([**Chrome Web Store**](https://chromewebstore.google.com/detail/computer-use-repl-bridge/lfgcjpbmjdmgaopajdlhkhfbhgkihdfk) / `extension/`, compatible with Chrome, Edge, Brave, Arc, Whale, Vivaldi, and Opera on macOS & Windows) that connects over an authenticated localhost WebSocket (`127.0.0.1:19222`) with zero-copy `nativeMessaging` auto-pairing, keeps **all existing logins** with **zero remote-debugging approval popups**, automatically organizes agent tabs into a labeled tab group (`CUA`), enables automatic focus emulation for cross-origin iframes, supports non-activating `allowTabPeek` screenshots on inactive tabs, and exposes `tab.click`, `tab.type` (clipboard-free `Input.insertText`), `tab.scroll`, `tab.press`, `tab.eval`, and `tab.screenshot` with concurrent multi-tab support. Also supports `--remote-debugging-port=9222/9223`, `DevToolsActivePort`, macOS AppleScript (including Safari), and Windows window-level fallbacks.
@@ -97,6 +98,16 @@ For unattended, zero-prompt background tab control **using your existing browser
 
 Set `CUA_REPL_EXT_PORT` (default `19222`, or `0` to disable the localhost bridge), `CUA_REPL_DISABLE_NATIVE_HOST=1` to skip Native Messaging host registration, and `CUA_REPL_CDP_ACTIVE_PORT=0` to suppress Chrome's `chrome://inspect/#remote-debugging` prompt.
 
+### Optional: Fast Visual Grounding via TypeSafe AI Jev (macOS & Windows)
+
+Computer Use REPL runs **100% locally and free** out of the box using native OS Accessibility/UIA trees, DOM snapshots, screenshots, and local OCR — **no API key is required**.
+
+If you automate apps with sparse accessibility trees (custom canvases, image buttons, legacy/Korean editors) and want sub-second visual targeting without multi-turn LLM screenshot round-trips, you can optionally enable **TypeSafe AI Jev** (`jev-preview` / `jev-1.16.0` `box` & `choice`):
+
+- **Option A — Local Settings UI (macOS & Windows, recommended for non-CLI users)**: Ask your agent to run `cua.getSettingsUrl()` (or `await cua.openSettings()`). It opens a token-protected localhost page on `127.0.0.1:19222/settings` where you can paste your key, click **Test Connection**, and **Save** into your local plugin data directory (`~/.computer-use-repl/jev.json` on macOS, `%USERPROFILE%\.computer-use-repl\jev.json` on Windows, mode `0600`). Takes effect immediately with no restart, and **never puts your API key into chat history**.
+- **Option B — Environment Variable (macOS & Windows)**: Export `TYPESAFE_API_KEY` (or `CUA_REPL_JEV_API_KEY`) in your shell/system environment (optional overrides: `CUA_REPL_JEV_MODEL`, `CUA_REPL_JEV_MIN_CONFIDENCE`, `CUA_REPL_JEV_ENDPOINT`).
+- **Safety & Privacy**: Screenshots are **never** sent externally unless you explicitly call `app.locateVisual()`, `app.clickVisual()`, or `app.waitForVisual()`. `app.clickVisual()` refuses to click whenever `confidence < 0.55` (configurable) so your agent falls back cleanly to `app.screenshot()`.
+
 ---
 
 ## First-Time OS Permissions
@@ -140,10 +151,15 @@ if (btn) await btn.click();
 await app.screenshot({ annotate: true });
 const ocr = await app.ocr({ languages: ["en-US", "ko-KR"] });
 
-// 5. Strict background input is the default (never steals focus or moves physical cursor)
+// 5. Optional: Fast visual grounding when Jev is configured (macOS & Windows)
+// const loc = await app.locateVisual({ save: "Save button", close: "Close icon" });
+// await app.clickVisual("Save button"); // aborts safely if confidence < 0.55
+// await app.waitForVisual("Saved confirmation toast is visible");
+
+// 6. Strict background input is the default (never steals focus or moves physical cursor)
 await app.scroll(0, -120);
 
-// 6. Explicit foreground escalation (only when an app ignores background input) auto-restores previous window & cursor
+// 7. Explicit foreground escalation (only when an app ignores background input) auto-restores previous window & cursor
 await cua.withForeground(async () => {
   await app.paste("Hello from Computer Use REPL.");
 });

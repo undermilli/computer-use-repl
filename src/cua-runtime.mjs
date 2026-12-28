@@ -26,6 +26,12 @@ import {
   detachAllExtensionTabs,
   openExtensionStoreInExternalBrowser
 } from "./browser-bridge.mjs";
+import { getSettingsPageUrl } from "./extension-bridge.mjs";
+import {
+  getJevStatus,
+  locateVisualElements,
+  checkVisualCondition
+} from "./jev-client.mjs";
 
 let _clipboardLockTail = Promise.resolve();
 async function withClipboardLock(fn) {
@@ -103,7 +109,7 @@ function pruneOldScreenshots(maxFiles = 50) {
     if (!fs.existsSync(SCREENSHOTS_DIR)) return;
     const files = fs
       .readdirSync(SCREENSHOTS_DIR)
-      .filter((f) => f.endsWith(".png"))
+      .filter((f) => /\.(png|jpe?g)$/i.test(f))
       .map((f) => ({ name: f, mtime: fs.statSync(path.join(SCREENSHOTS_DIR, f)).mtimeMs }))
       .sort((a, b) => b.mtime - a.mtime);
     for (const stale of files.slice(maxFiles)) {
@@ -1151,7 +1157,10 @@ export class AppHandle {
     fs.mkdirSync(SCREENSHOTS_DIR, { recursive: true });
     pruneOldScreenshots(50);
 
-    const outPath = opts.savePath || path.join(SCREENSHOTS_DIR, `app-${this.pid}-${uniqueShotId()}.png`);
+    const format = String(opts.format || "png").trim().toLowerCase();
+    const isJpeg = format === "jpeg" || format === "jpg";
+    const ext = isJpeg ? "jpg" : "png";
+    const outPath = opts.savePath || path.join(SCREENSHOTS_DIR, `app-${this.pid}-${uniqueShotId()}.${ext}`);
     let annotations = [];
     if (opts.annotate) {
       const mode = opts.annotate === "all" ? "all" : "actionable";
@@ -1171,6 +1180,8 @@ export class AppHandle {
       windowId: opts.windowId,
       crop: opts.crop,
       maxDimension: opts.maxDimension ?? 1600,
+      format: isJpeg ? "jpeg" : "png",
+      quality: opts.quality ?? 0.75,
       showCursor: opts.showCursor ?? false,
       outputPath: outPath,
       includeBase64: true,
@@ -1178,22 +1189,200 @@ export class AppHandle {
     });
     if (!res.ok) throw new Error(res.error || "Screenshot failed");
 
+    const mimeType = res.mimeType || (isJpeg ? "image/jpeg" : "image/png");
     const emit = opts.emit !== false;
     if (emit) {
-      await this._runtime._emitImageInternal({ base64: res.base64, mimeType: "image/png" });
+      await this._runtime._emitImageInternal({ base64: res.base64, mimeType });
     }
-    appendHistory({ app: this.name, action: "screenshot", windowId: res.windowId, annotate: Boolean(opts.annotate), ok: true });
+    appendHistory({ app: this.name, action: "screenshot", windowId: res.windowId, annotate: Boolean(opts.annotate), format: isJpeg ? "jpeg" : "png", ok: true });
     return {
       ok: true,
       windowId: res.windowId,
       windowTitle: res.windowTitle,
       imageWidth: res.imageWidth,
       imageHeight: res.imageHeight,
+      mimeType,
       logicalBounds: res.logicalBounds,
       outputPath: outPath,
       emitted: emit,
       annotatedCount: annotations.length
     };
+  }
+
+  async locateVisual(queryOrMap, opts = {}) {
+    this._assertAllowed();
+    this._runtime._checkCancel();
+    const t0 = Date.now();
+    const windowId = opts.windowId ?? this._lastWindowId;
+    const shot = await callHelper("screenshot", {
+      mode: "window",
+      pid: this.pid,
+      windowId,
+      crop: opts.crop,
+      maxDimension: opts.maxDimension ?? 1280,
+      format: "jpeg",
+      quality: opts.quality ?? 0.75,
+      showCursor: false,
+      includeBase64: true
+    });
+    if (!shot.ok || !shot.base64) {
+      throw new Error(shot.error || "Screenshot capture failed before locateVisual.");
+    }
+    this._runtime._checkCancel();
+    const imageBuffer = Buffer.from(shot.base64, "base64");
+    let res;
+    try {
+      res = await locateVisualElements({
+        imageBuffer,
+        mimeType: shot.mimeType || "image/jpeg",
+        logicalBounds: shot.logicalBounds,
+        appName: this.name,
+        queries: queryOrMap,
+        minConfidence: opts.minConfidence,
+        model: opts.model,
+        timeoutMs: opts.timeoutMs
+      });
+    } finally {
+      this._runtime._checkCancel();
+    }
+    const totalMs = Date.now() - t0;
+    appendHistory({
+      app: this.name,
+      action: "locateVisual",
+      windowId: shot.windowId,
+      ms: totalMs,
+      ok: true,
+      ...(typeof res.matched === "boolean" ? { matched: res.matched, confidence: res.confidence } : {})
+    });
+    return {
+      ...res,
+      windowId: shot.windowId,
+      totalMs
+    };
+  }
+
+  async clickVisual(query, opts = {}) {
+    this._assertAllowed();
+    this._runtime._checkCancel();
+    if (typeof query !== "string" || !query.trim()) {
+      throw new Error("app.clickVisual(query, opts) requires a non-empty string description.");
+    }
+    const loc = await this.locateVisual(query, opts);
+    if (!loc.matched || !loc.center) {
+      return {
+        ok: false,
+        lowConfidence: true,
+        query: loc.query,
+        confidence: loc.confidence,
+        threshold: loc.threshold,
+        box: loc.box,
+        frame: loc.frame,
+        center: loc.center,
+        model: loc.model,
+        elapsedMs: loc.elapsedMs,
+        totalMs: loc.totalMs,
+        hint: "Confidence below threshold; inspect via app.screenshot() instead of blind clicking."
+      };
+    }
+    const clickOpts = {
+      ...opts,
+      windowId: opts.windowId ?? loc.windowId,
+      relative: false
+    };
+    const clickResult = await this.click({ x: loc.center.x, y: loc.center.y }, clickOpts);
+    return {
+      ok: Boolean(clickResult?.ok),
+      clicked: loc.center,
+      confidence: loc.confidence,
+      threshold: loc.threshold,
+      frame: loc.frame,
+      model: loc.model,
+      locateMs: loc.elapsedMs,
+      totalMs: loc.totalMs,
+      clickResult
+    };
+  }
+
+  async waitForVisual(condition, opts = {}) {
+    this._assertAllowed();
+    this._runtime._checkCancel();
+    const timeoutMs = Math.max(1000, Number(opts.timeoutMs) || 15000);
+    const intervalMs = Math.max(200, Number(opts.intervalMs) || 800);
+    const deadline = Date.now() + timeoutMs;
+    const t0 = Date.now();
+    let attempts = 0;
+    let last = null;
+    let lastError = null;
+
+    while (true) {
+      this._runtime._checkCancel();
+      attempts += 1;
+      last = null;
+      const shot = await callHelper("screenshot", {
+        mode: "window",
+        pid: this.pid,
+        windowId: opts.windowId ?? this._lastWindowId,
+        crop: opts.crop,
+        maxDimension: opts.maxDimension ?? 800,
+        format: "jpeg",
+        quality: opts.quality ?? 0.75,
+        showCursor: false,
+        includeBase64: true
+      });
+      if (!shot.ok || !shot.base64) {
+        throw new Error(shot.error || "Screenshot capture failed during waitForVisual.");
+      }
+      this._runtime._checkCancel();
+      const remainingMs = Math.max(2000, deadline - Date.now());
+      try {
+        last = await checkVisualCondition({
+          imageBuffer: Buffer.from(shot.base64, "base64"),
+          mimeType: shot.mimeType || "image/jpeg",
+          appName: this.name,
+          condition,
+          minConfidence: opts.minConfidence ?? 0.7,
+          model: opts.model,
+          timeoutMs: Math.min(opts.callTimeoutMs || 15000, remainingMs)
+        });
+        lastError = null;
+      } catch (err) {
+        this._runtime._checkCancel();
+        const retryable =
+          err?.code === "ERR_JEV_TIMEOUT" ||
+          err?.status === 429 ||
+          (typeof err?.status === "number" && err.status >= 500 && err.status < 600);
+        if (!retryable) throw err;
+        lastError = err?.message || String(err);
+      }
+      this._runtime._checkCancel();
+      if (last?.satisfied) {
+        appendHistory({ app: this.name, action: "waitForVisual", attempts, ms: Date.now() - t0, ok: true });
+        return {
+          ok: true,
+          satisfied: true,
+          attempts,
+          confidence: last.confidence,
+          choice: last.choice,
+          model: last.model,
+          elapsedMs: Date.now() - t0
+        };
+      }
+      if (Date.now() >= deadline) {
+        appendHistory({ app: this.name, action: "waitForVisual", attempts, ms: Date.now() - t0, ok: false, timedOut: true });
+        return {
+          ok: false,
+          satisfied: false,
+          timedOut: true,
+          attempts,
+          confidence: last?.confidence ?? 0,
+          choice: last?.choice ?? "no",
+          model: last?.model ?? null,
+          ...(lastError ? { lastError } : {}),
+          elapsedMs: Date.now() - t0
+        };
+      }
+      await this._runtime.sleep(Math.min(intervalMs, Math.max(50, deadline - Date.now())));
+    }
   }
 
   async ocr(opts = {}) {
@@ -1353,6 +1542,43 @@ export class CuaRuntime {
 
   getExtensionStatus() {
     return getExtensionBridgeStatus();
+  }
+
+  getJevStatus() {
+    return getJevStatus();
+  }
+
+  getSettingsUrl() {
+    return getSettingsPageUrl();
+  }
+
+  async openSettings(opts = {}) {
+    this._checkCancel();
+    const s = getSettingsPageUrl();
+    if (!s.ok || !s.url) {
+      return s;
+    }
+    const activate = opts.activate !== false;
+    if (activate) {
+      this._assertForegroundAllowed("cua.openSettings()");
+    }
+    const runningApps = Array.isArray(opts.runningApps)
+      ? opts.runningApps
+      : await this._listAppsRaw().catch(() => []);
+    const res = await openExtensionStoreInExternalBrowser({
+      browser: opts.browser,
+      activate,
+      url: s.url,
+      runningApps,
+      dryRun: Boolean(opts.dryRun)
+    });
+    appendHistory({
+      action: "openSettings",
+      browser: res.browser,
+      activate,
+      ok: Boolean(res.ok)
+    });
+    return { ...res, url: s.url, expiresInSeconds: s.expiresInSeconds, configFile: s.configFile };
   }
 
   registerExtensionId(extensionId) {
@@ -1589,6 +1815,13 @@ export class CuaRuntime {
         `Zero-Focus Browser CDP Ready (DevToolsActivePort): ${pendingPorts.map((p) => `${p.browser}:${p.port}`).join(", ")} — call cua.getTab(...) or cua.createBrowserTab(...) to attach persistent CDP (user approves Chrome's one-time prompt if shown).`
       );
     }
+    const jevStatus = getJevStatus();
+    if (jevStatus.configured) {
+      lines.push(
+        "",
+        `Visual Grounding (Jev · Optional): enabled (model=${jevStatus.model}, source=${jevStatus.source}, minConfidence=${jevStatus.minConfidence}) — use app.locateVisual / app.clickVisual / app.waitForVisual for fast non-AX UI targeting.`
+      );
+    }
     lines.push("", `Mode: ${JSON.stringify(this._mode)}`);
 
     if (!opts.quiet) this._writeInternal(lines.join("\n"));
@@ -1597,6 +1830,7 @@ export class CuaRuntime {
       ...st,
       mode: this.getMode(),
       extensionBridge: extStatus,
+      jev: jevStatus,
       activePorts,
       browserTabs
     };
@@ -1724,23 +1958,30 @@ export class CuaRuntime {
     fs.mkdirSync(SCREENSHOTS_DIR, { recursive: true });
     pruneOldScreenshots(50);
 
-    const outPath = opts.savePath || path.join(SCREENSHOTS_DIR, `display-${uniqueShotId()}.png`);
+    const format = String(opts.format || "png").trim().toLowerCase();
+    const isJpeg = format === "jpeg" || format === "jpg";
+    const ext = isJpeg ? "jpg" : "png";
+    const outPath = opts.savePath || path.join(SCREENSHOTS_DIR, `display-${uniqueShotId()}.${ext}`);
     const res = await callHelper("screenshot", {
       mode: "display",
       displayIndex: opts.displayIndex ?? 0,
       crop: opts.crop,
       maxDimension: opts.maxDimension ?? 1600,
+      format: isJpeg ? "jpeg" : "png",
+      quality: opts.quality ?? 0.75,
       showCursor: opts.showCursor ?? false,
       outputPath: outPath,
       includeBase64: true
     });
     if (!res.ok) throw new Error(res.error || "Display screenshot failed");
+    const mimeType = res.mimeType || (isJpeg ? "image/jpeg" : "image/png");
     const emit = opts.emit !== false;
-    if (emit) await this._emitImageInternal({ base64: res.base64, mimeType: "image/png" });
+    if (emit) await this._emitImageInternal({ base64: res.base64, mimeType });
     return {
       ok: true,
       imageWidth: res.imageWidth,
       imageHeight: res.imageHeight,
+      mimeType,
       logicalBounds: res.logicalBounds,
       outputPath: outPath,
       emitted: emit

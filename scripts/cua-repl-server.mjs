@@ -3259,8 +3259,8 @@ var require_utils = __commonJS({
       }
       return ind;
     }
-    function removeDotSegments(path6) {
-      let input = path6;
+    function removeDotSegments(path7) {
+      let input = path7;
       const output = [];
       let nextSlash = -1;
       let len = 0;
@@ -3334,11 +3334,11 @@ var require_utils = __commonJS({
       }
       return output.join("");
     }
-    function removeDotSegmentsRelative(path6) {
-      if (path6 === "" || path6[0] === "/") {
-        return removeDotSegments(path6);
+    function removeDotSegmentsRelative(path7) {
+      if (path7 === "" || path7[0] === "/") {
+        return removeDotSegments(path7);
       }
-      const segments = path6.split("/");
+      const segments = path7.split("/");
       const last = segments.length - 1;
       const output = [];
       let trailingDirectory = false;
@@ -3701,8 +3701,8 @@ var require_schemes = __commonJS({
       }
       if (wsComponent.resourceName) {
         const queryIndex = wsComponent.resourceName.indexOf("?");
-        const path6 = queryIndex === -1 ? wsComponent.resourceName : wsComponent.resourceName.slice(0, queryIndex);
-        wsComponent.path = path6 && path6 !== "/" ? path6 : void 0;
+        const path7 = queryIndex === -1 ? wsComponent.resourceName : wsComponent.resourceName.slice(0, queryIndex);
+        wsComponent.path = path7 && path7 !== "/" ? path7 : void 0;
         wsComponent.query = queryIndex === -1 ? void 0 : wsComponent.resourceName.slice(queryIndex + 1);
         wsComponent.resourceName = void 0;
       }
@@ -7239,12 +7239,12 @@ var require_dist = __commonJS({
         throw new Error(`Unknown format "${name}"`);
       return f;
     };
-    function addFormats(ajv, list, fs7, exportName) {
+    function addFormats(ajv, list, fs8, exportName) {
       var _a3;
       var _b;
       (_a3 = (_b = ajv.opts.code).formats) !== null && _a3 !== void 0 ? _a3 : _b.formats = (0, codegen_1._)`require("ajv-formats/dist/formats").${exportName}`;
       for (const f of list)
-        ajv.addFormat(f, fs7[f]);
+        ajv.addFormat(f, fs8[f]);
     }
     module.exports = exports = formatsPlugin;
     Object.defineProperty(exports, "__esModule", { value: true });
@@ -7254,7 +7254,7 @@ var require_dist = __commonJS({
 
 // index.mjs
 import vm from "node:vm";
-import fs6 from "node:fs";
+import fs7 from "node:fs";
 import util from "node:util";
 
 // node_modules/acorn/dist/acorn.mjs
@@ -13221,10 +13221,10 @@ function mergeDefs(...defs) {
 function cloneDef(schema) {
   return mergeDefs(schema._zod.def);
 }
-function getElementAtPath(obj, path6) {
-  if (!path6)
+function getElementAtPath(obj, path7) {
+  if (!path7)
     return obj;
-  return path6.reduce((acc, key) => acc?.[key], obj);
+  return path7.reduce((acc, key) => acc?.[key], obj);
 }
 function promiseAllObject(promisesObj) {
   const keys = Object.keys(promisesObj);
@@ -13564,11 +13564,11 @@ function explicitlyAborted(x, startIndex = 0) {
   }
   return false;
 }
-function prefixIssues(path6, issues) {
+function prefixIssues(path7, issues) {
   return issues.map((iss) => {
     var _a3;
     (_a3 = iss).path ?? (_a3.path = []);
-    iss.path.unshift(path6);
+    iss.path.unshift(path7);
     return iss;
   });
 }
@@ -14026,16 +14026,16 @@ function flattenError(error2, mapper = (issue2) => issue2.message) {
 }
 function formatError(error2, mapper = (issue2) => issue2.message) {
   const fieldErrors = { _errors: [] };
-  const processError = (error3, path6 = []) => {
+  const processError = (error3, path7 = []) => {
     for (const issue2 of error3.issues) {
       if (issue2.code === "invalid_union" && issue2.errors.length) {
-        issue2.errors.map((issues) => processError({ issues }, [...path6, ...issue2.path]));
+        issue2.errors.map((issues) => processError({ issues }, [...path7, ...issue2.path]));
       } else if (issue2.code === "invalid_key") {
-        processError({ issues: issue2.issues }, [...path6, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path7, ...issue2.path]);
       } else if (issue2.code === "invalid_element") {
-        processError({ issues: issue2.issues }, [...path6, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path7, ...issue2.path]);
       } else {
-        const fullpath = [...path6, ...issue2.path];
+        const fullpath = [...path7, ...issue2.path];
         if (fullpath.length === 0) {
           fieldErrors._errors.push(mapper(issue2));
         } else {
@@ -22773,8 +22773,8 @@ var StdioServerTransport = class {
 
 // cua-runtime.mjs
 import { spawn as spawn3 } from "node:child_process";
-import fs5 from "node:fs";
-import path5 from "node:path";
+import fs6 from "node:fs";
+import path6 from "node:path";
 import { types as utilTypes } from "node:util";
 
 // guardian-client.mjs
@@ -22977,6 +22977,7 @@ All variables declared with \`let\` / \`const\` / \`var\` persist across \`js\` 
 - \`cua.getMode()\` / \`cua.setMode({ background: "strict" | "auto" | "foreground", allowForeground: true | false, restoreFocus: true, restoreCursor: true })\` \u2014 Default mode is **strict background**. When \`allowForeground: false\` (via \`CUA_REPL_ALLOW_FOREGROUND=0\`), all window-raising calls fail with \`ERR_FOREGROUND_BLOCKED\`.
 - \`await cua.withForeground(async () => { ... }, { restoreFocus: true, restoreCursor: true })\` \u2014 Run a **brief** foreground fallback for a single OS-gated step (never wrap multi-file loops or long \`waitFor\`/\`sleep\`) and restore the user's previous active window immediately afterward. Inside \`withForeground\`, element \`click()\`/\`setValue()\` still prefer direct ${TREE_TECH} actions (0px mouse movement) unless \`{ ax: false }\` or \`{ foreground: true }\` is passed on the action itself, and \`restoreCursor\` only warps back when actual HID mouse movement occurred (blocked when \`allowForeground: false\`).
 - \`cua.getExtensionStatus()\` / \`await cua.openExtensionStore({ browser, activate: true })\` / \`cua.registerExtensionId(id)\` / \`await cua.detachBrowserTabs()\` \u2014 Inspect the localhost Chromium extension bridge & native messaging auto-pair status (includes \`installUrl\`), open the Chrome Web Store install page in the user's **external desktop Chromium browser** (call only after user approval), allowlist an unpacked dev extension ID, or detach all active debugger sessions.
+- \`cua.getJevStatus()\` / \`cua.getSettingsUrl()\` / \`await cua.openSettings({ browser, activate: true })\` \u2014 Optional fast visual grounding (TypeSafe AI Jev). **Never ask the user to paste an API key into chat**; instead offer to open the authenticated local settings page (\`http://127.0.0.1:19222/settings?token=...\`) or let them set \`TYPESAFE_API_KEY\` / \`CUA_REPL_JEV_API_KEY\`.
 - \`cua.resetBrowserCdp()\` \u2014 Clear DevToolsActivePort cooldown to retry connecting persistent browser CDP.
 - \`await cua.sleep(ms)\` \u2014 Cancel-aware sleep (aborts immediately if user presses Esc).
 - \`await cua.requestTakeover(reason)\` \u2014 Pause & hand control back to the user (for login, 2FA, CAPTCHA, or sensitive approval).
@@ -22998,8 +22999,9 @@ All actions run in **strict background mode by default** (direct ${TREE_TECH} ac
 - \`app.find(query)\` / \`app.findAll(query)\` \u2014 Filter cached snapshot elements by string, RegExp, or object \`{ role, title, text, description, identifier, interactive, enabled }\`. Returns \`ElementHandle\` (safe to \`JSON.stringify()\`).
 - \`app.element("@e12")\` \u2014 Get an \`ElementHandle\` by ref.
 - \`await app.windows()\` \u2014 List app windows (id, title, bounds, minimized).
-- \`await app.screenshot({ windowId, crop, maxDimension: 1600, annotate: false | true | "actionable" | "all", emit: true })\` \u2014 Background-capable window capture via ${CAPTURE_TECH} (\`annotate: true\` / \`"actionable"\` draws clean Set-of-Mark boxes only on clickable/input controls; \`"all"\` includes text/containers).
+- \`await app.screenshot({ windowId, crop, maxDimension: 1600, format: "png" | "jpeg", quality: 0.75, annotate: false | true | "actionable" | "all", emit: true })\` \u2014 Background-capable window capture via ${CAPTURE_TECH} (\`annotate: true\` / \`"actionable"\` draws clean Set-of-Mark boxes only on clickable/input controls; \`"all"\` includes text/containers).
 - \`await app.ocr({ windowId, crop, maxDimension: 1800, level: "accurate" | "fast", fast: false, languageCorrection, timeoutMs: 45000, languages: ["ko-KR", "en-US"] })\` \u2014 Run ${OCR_TECH} on the app window and get text + logical bounding boxes (use \`crop\` on large windows; \`level: "fast"\` is ultra-fast ~0.2s for Latin/English text, while Korean/CJK requires default \`"accurate"\`).
+- \`await app.locateVisual(queryOrMap, { windowId, crop, maxDimension: 1280, minConfidence: 0.55 })\` / \`await app.clickVisual(query, opts)\` / \`await app.waitForVisual(condition, { timeoutMs: 15000, intervalMs: 800, minConfidence: 0.7 })\` \u2014 *(Optional, active when Jev is configured)* Fast (~350ms) visual element grounding & state verification inside one \`js\` call without a full LLM screenshot round-trip. \`locateVisual\` accepts a string, array, or \`{ key: description }\` map in a single batched call; \`clickVisual\` refuses to click when confidence < threshold so you can fall back to \`app.screenshot()\`.
 - \`await app.waitFor(query, { timeoutMs: 10000, intervalMs: 400 })\` \u2014 Poll snapshots until an element matches.
 
 ## Actions (Strict background by default: ${TREE_TECH} \u2192 \`${BG_INPUT_TECH}\`; explicit \`{ foreground: true }\` fallback)
@@ -23056,16 +23058,16 @@ var DOC_FULL = [DOC_STATE, "", DOC_APP, "", DOC_BROWSER].join("\n");
 
 // browser-bridge.mjs
 import { execFile, spawn as spawn2 } from "node:child_process";
-import fs4 from "node:fs";
+import fs5 from "node:fs";
 import os3 from "node:os";
-import path4 from "node:path";
+import path5 from "node:path";
 import { promisify, types as types2 } from "node:util";
 
 // extension-bridge.mjs
 import http from "node:http";
 import crypto from "node:crypto";
-import fs3 from "node:fs";
-import path3 from "node:path";
+import fs4 from "node:fs";
+import path4 from "node:path";
 
 // native-messaging.mjs
 import fs2 from "node:fs";
@@ -23460,14 +23462,488 @@ function registerAllowedExtensionId(rawId, { port = 19222, version: version3 = "
   return { ok: true, extensionId: id, nativeHost };
 }
 
+// jev-client.mjs
+import fs3 from "node:fs";
+import path3 from "node:path";
+var JEV_CONFIG_PATH = path3.join(STATE_DIR, "jev.json");
+var DEFAULT_JEV_ENDPOINT = "https://api.typesafe.ai/v1/systemone";
+var DEFAULT_JEV_MODEL = "jev-preview";
+var DEFAULT_JEV_MIN_CONFIDENCE = 0.55;
+function round1(n) {
+  return Math.round(n * 10) / 10;
+}
+function validateJevEndpoint(raw) {
+  const s = String(raw || "").trim();
+  if (!s) return DEFAULT_JEV_ENDPOINT;
+  let parsed;
+  try {
+    parsed = new URL(s);
+  } catch {
+    throw new Error("Invalid Jev endpoint URL.");
+  }
+  const proto = parsed.protocol.toLowerCase();
+  const host = parsed.hostname.toLowerCase();
+  if (proto === "https:") {
+    return parsed.toString();
+  }
+  if (proto === "http:" && (host === "127.0.0.1" || host === "localhost" || host === "[::1]" || host === "::1")) {
+    return parsed.toString();
+  }
+  throw new Error("Jev endpoint must use https:// (or http://localhost for local testing).");
+}
+function validateApiKeyFormat(key) {
+  if (!/^[\x21-\x7e]+$/.test(key)) {
+    const err = new Error("Jev API key contains invalid characters.");
+    err.code = "ERR_JEV_AUTH";
+    throw err;
+  }
+}
+function pickNonEmpty(...vals) {
+  return vals.find((x) => x !== void 0 && x !== null && String(x).trim() !== "");
+}
+function clampConfidence(raw, fallback = DEFAULT_JEV_MIN_CONFIDENCE) {
+  if (raw === void 0 || raw === null || String(raw).trim() === "") return fallback;
+  const n = Number(raw);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(0.05, Math.min(0.99, Math.round(n * 100) / 100));
+}
+function readJevFileConfig() {
+  try {
+    if (!fs3.existsSync(JEV_CONFIG_PATH)) return {};
+    const parsed = JSON.parse(fs3.readFileSync(JEV_CONFIG_PATH, "utf8"));
+    return parsed && typeof parsed === "object" ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+function maskApiKey(key) {
+  const s = String(key || "").trim();
+  if (!s) return null;
+  if (s.length <= 10) return "\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022";
+  return `${s.slice(0, 4)}\u2022\u2022\u2022\u2022${s.slice(-4)}`;
+}
+function resolveJevConfig(overrides = {}) {
+  const fileCfg = readJevFileConfig();
+  const envCuaKey = (process.env.CUA_REPL_JEV_API_KEY || "").trim();
+  const envTypesafeKey = (process.env.TYPESAFE_API_KEY || "").trim();
+  const fileKey = typeof fileCfg.apiKey === "string" ? fileCfg.apiKey.trim() : "";
+  const overrideKey = typeof overrides.apiKey === "string" ? overrides.apiKey.trim() : "";
+  let apiKey = "";
+  let source = "none";
+  if (overrideKey) {
+    apiKey = overrideKey;
+    source = "override";
+  } else if (envCuaKey) {
+    apiKey = envCuaKey;
+    source = "env:CUA_REPL_JEV_API_KEY";
+  } else if (envTypesafeKey) {
+    apiKey = envTypesafeKey;
+    source = "env:TYPESAFE_API_KEY";
+  } else if (fileKey) {
+    apiKey = fileKey;
+    source = "file";
+  }
+  const rawEndpoint = typeof overrides.endpoint === "string" && overrides.endpoint.trim() || (process.env.CUA_REPL_JEV_ENDPOINT || "").trim() || typeof fileCfg.endpoint === "string" && fileCfg.endpoint.trim() || DEFAULT_JEV_ENDPOINT;
+  let endpoint = DEFAULT_JEV_ENDPOINT;
+  let endpointError = null;
+  try {
+    endpoint = validateJevEndpoint(rawEndpoint);
+  } catch (err) {
+    endpoint = rawEndpoint;
+    endpointError = err?.message || "Invalid Jev endpoint URL.";
+  }
+  const model = typeof overrides.model === "string" && overrides.model.trim() || (process.env.CUA_REPL_JEV_MODEL || "").trim() || typeof fileCfg.model === "string" && fileCfg.model.trim() || DEFAULT_JEV_MODEL;
+  const minConfidence = clampConfidence(
+    pickNonEmpty(overrides.minConfidence, process.env.CUA_REPL_JEV_MIN_CONFIDENCE, fileCfg.minConfidence),
+    DEFAULT_JEV_MIN_CONFIDENCE
+  );
+  return {
+    apiKey,
+    source,
+    fileConfigured: Boolean(fileKey),
+    envConfigured: Boolean(envCuaKey || envTypesafeKey),
+    endpoint,
+    endpointError,
+    model,
+    minConfidence
+  };
+}
+function getJevStatus() {
+  const cfg = resolveJevConfig();
+  return {
+    configured: Boolean(cfg.apiKey),
+    source: cfg.source,
+    envConfigured: cfg.envConfigured,
+    fileConfigured: cfg.fileConfigured,
+    maskedKey: maskApiKey(cfg.apiKey),
+    model: cfg.model,
+    endpoint: cfg.endpoint,
+    ...cfg.endpointError ? { endpointError: cfg.endpointError } : {},
+    minConfidence: cfg.minConfidence,
+    configFile: JEV_CONFIG_PATH
+  };
+}
+function saveJevConfig({ apiKey, model, endpoint, minConfidence } = {}) {
+  ensureStateDir();
+  const prev = readJevFileConfig();
+  const next = { ...prev };
+  if (typeof apiKey === "string" && apiKey.trim()) {
+    const cleanKey = apiKey.trim();
+    validateApiKeyFormat(cleanKey);
+    next.apiKey = cleanKey;
+  }
+  if (typeof model === "string") {
+    const cleanModel = model.trim();
+    if (cleanModel) next.model = cleanModel;
+    else delete next.model;
+  }
+  if (typeof endpoint === "string") {
+    const cleanEndpoint = endpoint.trim();
+    if (cleanEndpoint) next.endpoint = validateJevEndpoint(cleanEndpoint);
+    else delete next.endpoint;
+  }
+  if (minConfidence !== void 0 && minConfidence !== null && String(minConfidence).trim() !== "") {
+    next.minConfidence = clampConfidence(minConfidence, DEFAULT_JEV_MIN_CONFIDENCE);
+  }
+  next.updatedAt = (/* @__PURE__ */ new Date()).toISOString();
+  const tmpPath = `${JEV_CONFIG_PATH}.tmp.${process.pid}.${Date.now()}`;
+  try {
+    fs3.writeFileSync(tmpPath, JSON.stringify(next, null, 2) + "\n", { mode: 384 });
+    fs3.renameSync(tmpPath, JEV_CONFIG_PATH);
+    try {
+      fs3.chmodSync(JEV_CONFIG_PATH, 384);
+    } catch {
+    }
+  } catch (err) {
+    try {
+      if (fs3.existsSync(tmpPath)) fs3.unlinkSync(tmpPath);
+    } catch {
+    }
+    throw err;
+  }
+  return getJevStatus();
+}
+function clearJevConfig() {
+  fs3.rmSync(JEV_CONFIG_PATH, { force: true, maxRetries: 3, retryDelay: 50 });
+  return getJevStatus();
+}
+async function postJevSystemOne({
+  apiKey,
+  endpoint,
+  endpointError = null,
+  requestObj,
+  imageBuffer = null,
+  imageName = "screen.jpg",
+  imageMimeType = "image/jpeg",
+  timeoutMs = 15e3,
+  respectCancel = true
+}) {
+  if (endpointError) {
+    const err = new Error(`Invalid Jev endpoint configuration: ${endpointError}`);
+    err.code = "ERR_JEV_ENDPOINT";
+    throw err;
+  }
+  if (!apiKey) {
+    const err = new Error(
+      "Jev visual grounding is not configured (optional feature). Set TYPESAFE_API_KEY or open the local settings page via cua.getSettingsUrl()."
+    );
+    err.code = "ERR_JEV_NOT_CONFIGURED";
+    throw err;
+  }
+  validateApiKeyFormat(apiKey);
+  const safeEndpoint = validateJevEndpoint(endpoint);
+  if (respectCancel) assertNotCanceled();
+  const controller = new AbortController();
+  let abortedByCancel = false;
+  const timer = setTimeout(() => controller.abort(), Math.max(2e3, Number(timeoutMs) || 15e3));
+  const cancelPoll = respectCancel ? setInterval(() => {
+    if (isCanceled() || execStore.getStore()?.aborted) {
+      abortedByCancel = true;
+      controller.abort();
+    }
+  }, 100) : null;
+  cancelPoll?.unref?.();
+  const t0 = Date.now();
+  try {
+    const headers = {
+      Authorization: `Bearer ${apiKey}`
+    };
+    let body;
+    if (imageBuffer) {
+      headers["TypeSafe-Danger-Zone-Images"] = "true";
+      const form = new FormData();
+      form.append("request", JSON.stringify(requestObj));
+      form.append("screen_image", new Blob([imageBuffer], { type: imageMimeType }), imageName);
+      body = form;
+    } else {
+      headers["Content-Type"] = "application/json";
+      body = JSON.stringify(requestObj);
+    }
+    const resp = await fetch(safeEndpoint, {
+      method: "POST",
+      headers,
+      body,
+      signal: controller.signal
+    });
+    const elapsedMs = Date.now() - t0;
+    const rawText = await resp.text();
+    if (respectCancel) assertNotCanceled();
+    let parsed = null;
+    try {
+      parsed = JSON.parse(rawText);
+    } catch {
+    }
+    if (!resp.ok) {
+      const detail = parsed?.detail?.message || (typeof parsed?.detail === "string" ? parsed.detail : null) || parsed?.error?.message || rawText.slice(0, 300);
+      const err = new Error(`Jev API HTTP ${resp.status}: ${detail || resp.statusText}`);
+      err.code = resp.status === 401 || resp.status === 403 ? "ERR_JEV_AUTH" : "ERR_JEV_API";
+      err.status = resp.status;
+      throw err;
+    }
+    if (!parsed || typeof parsed !== "object" || !parsed.answers) {
+      throw new Error("Jev API returned unexpected response payload.");
+    }
+    return {
+      model: parsed.model || requestObj.model,
+      answers: parsed.answers,
+      usage: parsed.usage || null,
+      elapsedMs
+    };
+  } catch (err) {
+    if (respectCancel && (abortedByCancel || isCanceled() || execStore.getStore()?.aborted)) {
+      assertNotCanceled();
+    }
+    if (err?.name === "AbortError") {
+      const te = new Error(`Jev API request timed out after ${timeoutMs}ms`);
+      te.code = "ERR_JEV_TIMEOUT";
+      throw te;
+    }
+    throw err;
+  } finally {
+    clearTimeout(timer);
+    if (cancelPoll) clearInterval(cancelPoll);
+  }
+}
+async function testJevConnection(overrides = {}) {
+  const cfg = resolveJevConfig(overrides);
+  const t0 = Date.now();
+  try {
+    const res = await postJevSystemOne({
+      apiKey: cfg.apiKey,
+      endpoint: cfg.endpoint,
+      endpointError: cfg.endpointError,
+      requestObj: {
+        model: cfg.model,
+        state: { check: "connectivity" },
+        questions: {
+          ok: {
+            type: "choice",
+            instructions: "Confirm the connectivity check is valid.",
+            criteria: { yes: "Valid check", no: "Invalid" }
+          }
+        }
+      },
+      timeoutMs: 1e4,
+      respectCancel: false
+    });
+    return {
+      ok: true,
+      model: res.model,
+      elapsedMs: res.elapsedMs,
+      source: cfg.source
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err?.message || String(err),
+      code: err?.code || "ERR_JEV_TEST",
+      elapsedMs: Date.now() - t0
+    };
+  }
+}
+function normalizeBoxResult(rawAnswer, logicalBounds, threshold) {
+  const box = rawAnswer?.box && typeof rawAnswer.box === "object" ? rawAnswer.box : rawAnswer;
+  const left = Number(box?.left);
+  const top = Number(box?.top);
+  const right = Number(box?.right);
+  const bottom = Number(box?.bottom);
+  const confidence = Number(rawAnswer?.confidence);
+  const conf = Number.isFinite(confidence) ? Math.round(confidence * 1e3) / 1e3 : 0;
+  if (!Number.isFinite(left) || !Number.isFinite(top) || !Number.isFinite(right) || !Number.isFinite(bottom)) {
+    return { matched: false, confidence: conf, box: null, frame: null, center: null };
+  }
+  const cl = Math.max(0, Math.min(1, left));
+  const ct = Math.max(0, Math.min(1, top));
+  const cr = Math.max(0, Math.min(1, right));
+  const cb = Math.max(0, Math.min(1, bottom));
+  if (cr <= cl || cb <= ct) {
+    return { matched: false, confidence: conf, box: { left: cl, top: ct, right: cr, bottom: cb }, frame: null, center: null };
+  }
+  const lb = logicalBounds || { x: 0, y: 0, width: 1, height: 1 };
+  const x = round1(lb.x + cl * lb.width);
+  const y = round1(lb.y + ct * lb.height);
+  const width = round1((cr - cl) * lb.width);
+  const height = round1((cb - ct) * lb.height);
+  const center = {
+    x: round1(x + width / 2),
+    y: round1(y + height / 2)
+  };
+  return {
+    matched: conf >= threshold,
+    confidence: conf,
+    box: { left: cl, top: ct, right: cr, bottom: cb },
+    frame: { x, y, width, height },
+    center
+  };
+}
+async function locateVisualElements({
+  imageBuffer,
+  mimeType = "image/jpeg",
+  logicalBounds,
+  appName = "desktop window",
+  queries,
+  minConfidence,
+  model,
+  timeoutMs = 15e3
+}) {
+  const cfg = resolveJevConfig({ minConfidence, model });
+  const threshold = cfg.minConfidence;
+  let isSingle = false;
+  let queryMap = {};
+  if (typeof queries === "string") {
+    const clean = queries.trim();
+    if (!clean) throw new Error("locateVisual requires a non-empty query string, array, or object.");
+    isSingle = true;
+    queryMap = { target: clean };
+  } else if (Array.isArray(queries)) {
+    const cleanList = queries.map((q) => String(q || "").trim()).filter(Boolean);
+    if (cleanList.length === 0) throw new Error("locateVisual array must contain at least one query.");
+    for (let i = 0; i < cleanList.length; i++) {
+      queryMap[`q${i}`] = cleanList[i];
+    }
+  } else if (queries && typeof queries === "object") {
+    for (const [k, v] of Object.entries(queries)) {
+      const clean = String(v || "").trim();
+      if (clean) queryMap[k] = clean;
+    }
+    if (Object.keys(queryMap).length === 0) {
+      throw new Error("locateVisual object must contain at least one non-empty query.");
+    }
+  } else {
+    throw new Error("locateVisual requires a query string, array, or key-value object.");
+  }
+  const questions = {};
+  for (const [k, desc] of Object.entries(queryMap)) {
+    questions[k] = {
+      type: "box",
+      instructions: `the UI element matching ${JSON.stringify(desc)} in screenshot \`screen-1\``
+    };
+  }
+  const ext = mimeType === "image/png" ? "png" : "jpg";
+  const res = await postJevSystemOne({
+    apiKey: cfg.apiKey,
+    endpoint: cfg.endpoint,
+    endpointError: cfg.endpointError,
+    requestObj: {
+      model: cfg.model,
+      state: { app: appName, screenshot: "screen-1" },
+      assets: { "screen-1": { type: "image", part: "screen_image" } },
+      questions
+    },
+    imageBuffer,
+    imageName: `screen.${ext}`,
+    imageMimeType: mimeType,
+    timeoutMs
+  });
+  const results = {};
+  for (const [k, desc] of Object.entries(queryMap)) {
+    results[k] = {
+      query: desc,
+      ...normalizeBoxResult(res.answers[k], logicalBounds, threshold)
+    };
+  }
+  if (isSingle) {
+    const single = results.target;
+    return {
+      ok: true,
+      model: res.model,
+      elapsedMs: res.elapsedMs,
+      threshold,
+      usage: res.usage,
+      ...single
+    };
+  }
+  return {
+    ok: true,
+    model: res.model,
+    elapsedMs: res.elapsedMs,
+    threshold,
+    usage: res.usage,
+    results
+  };
+}
+async function checkVisualCondition({
+  imageBuffer,
+  mimeType = "image/jpeg",
+  appName = "desktop window",
+  condition,
+  minConfidence = 0.7,
+  model,
+  timeoutMs = 15e3
+}) {
+  const clean = String(condition || "").trim();
+  if (!clean) throw new Error("waitForVisual requires a non-empty condition description.");
+  const cfg = resolveJevConfig({ minConfidence, model });
+  const threshold = clampConfidence(minConfidence, 0.7);
+  const ext = mimeType === "image/png" ? "png" : "jpg";
+  const res = await postJevSystemOne({
+    apiKey: cfg.apiKey,
+    endpoint: cfg.endpoint,
+    endpointError: cfg.endpointError,
+    requestObj: {
+      model: cfg.model,
+      state: { app: appName, screenshot: "screen-1" },
+      assets: { "screen-1": { type: "image", part: "screen_image" } },
+      questions: {
+        satisfied: {
+          type: "choice",
+          instructions: `In screenshot \`screen-1\` of ${appName}, is the following condition currently true: ${JSON.stringify(clean)}?`,
+          criteria: {
+            yes: "Yes, the condition is clearly visible and true in screenshot `screen-1`.",
+            no: "No, the condition is false or not visible in screenshot `screen-1`."
+          }
+        }
+      }
+    },
+    imageBuffer,
+    imageName: `screen.${ext}`,
+    imageMimeType: mimeType,
+    timeoutMs
+  });
+  const ans = res.answers?.satisfied || {};
+  const choice = String(ans.choice || "no").toLowerCase();
+  const confidence = Number.isFinite(Number(ans.confidence)) ? Math.round(Number(ans.confidence) * 1e3) / 1e3 : 0;
+  return {
+    ok: true,
+    satisfied: choice === "yes" && confidence >= threshold,
+    choice,
+    confidence,
+    threshold,
+    probabilities: ans.probabilities || null,
+    model: res.model,
+    elapsedMs: res.elapsedMs,
+    usage: res.usage
+  };
+}
+
 // extension-bridge.mjs
-var BRIDGE_VERSION = "1.1.13";
+var BRIDGE_VERSION = "1.2.0";
 var WS_MAGIC = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 var MAX_FRAME_BYTES = 32 * 1024 * 1024;
 var DEFAULT_PORT = 19222;
 var AUTH_TIMEOUT_MS = 4e3;
 var KEEPALIVE_MS = 2e4;
-var EXTENSION_TOKEN_PATH = path3.join(STATE_DIR, "extension-token.txt");
+var EXTENSION_TOKEN_PATH = path4.join(STATE_DIR, "extension-token.txt");
 function encodeWsFrame(opcode, payloadBuf) {
   const len = payloadBuf.length;
   let header;
@@ -23514,16 +23990,16 @@ function ensureExtensionToken() {
   if (envToken) return envToken;
   ensureStateDir();
   try {
-    if (fs3.existsSync(EXTENSION_TOKEN_PATH)) {
-      const existing = fs3.readFileSync(EXTENSION_TOKEN_PATH, "utf8").trim();
+    if (fs4.existsSync(EXTENSION_TOKEN_PATH)) {
+      const existing = fs4.readFileSync(EXTENSION_TOKEN_PATH, "utf8").trim();
       if (existing.length >= 16) return existing;
     }
   } catch {
   }
   const fresh = crypto.randomBytes(32).toString("hex");
-  fs3.writeFileSync(EXTENSION_TOKEN_PATH, fresh + "\n", { mode: 384 });
+  fs4.writeFileSync(EXTENSION_TOKEN_PATH, fresh + "\n", { mode: 384 });
   try {
-    fs3.chmodSync(EXTENSION_TOKEN_PATH, 384);
+    fs4.chmodSync(EXTENSION_TOKEN_PATH, 384);
   } catch {
   }
   return fresh;
@@ -23748,6 +24224,344 @@ var _token = "";
 var _lastBindError = "";
 var _nextClientId = 1;
 var _clients = /* @__PURE__ */ new Map();
+var _settingsTokens = /* @__PURE__ */ new Map();
+var SETTINGS_TOKEN_TTL_MS = 15 * 60 * 1e3;
+var MAX_SETTINGS_BODY_BYTES = 16 * 1024;
+function pruneSettingsTokens() {
+  const now = Date.now();
+  for (const [tok, exp] of _settingsTokens.entries()) {
+    if (exp <= now) _settingsTokens.delete(tok);
+  }
+}
+function issueSettingsToken() {
+  pruneSettingsTokens();
+  const tok = crypto.randomBytes(32).toString("hex");
+  _settingsTokens.set(tok, Date.now() + SETTINGS_TOKEN_TTL_MS);
+  while (_settingsTokens.size > 5) {
+    const oldest = _settingsTokens.keys().next().value;
+    if (!oldest) break;
+    _settingsTokens.delete(oldest);
+  }
+  return tok;
+}
+function isValidSettingsToken(raw) {
+  if (typeof raw !== "string" || raw.length !== 64) return false;
+  pruneSettingsTokens();
+  const candidate = Buffer.from(raw, "utf8");
+  for (const tok of _settingsTokens.keys()) {
+    const target = Buffer.from(tok, "utf8");
+    if (target.length === candidate.length && crypto.timingSafeEqual(target, candidate)) {
+      return true;
+    }
+  }
+  return false;
+}
+function isAllowedLocalHost(hostHeader, port) {
+  if (!hostHeader || typeof hostHeader !== "string") return false;
+  const h = hostHeader.trim().toLowerCase();
+  return h === `127.0.0.1:${port}` || h === `localhost:${port}` || h === `[::1]:${port}`;
+}
+function isAllowedLocalOrigin(originHeader, port) {
+  if (!originHeader) return true;
+  const o = String(originHeader).trim().toLowerCase();
+  return o === `http://127.0.0.1:${port}` || o === `http://localhost:${port}` || o === `http://[::1]:${port}`;
+}
+function readJsonBody(req) {
+  return new Promise((resolve, reject) => {
+    let total = 0;
+    const chunks = [];
+    req.on("data", (chunk) => {
+      total += chunk.length;
+      if (total > MAX_SETTINGS_BODY_BYTES) {
+        reject(Object.assign(new Error("Payload too large"), { statusCode: 413 }));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on("end", () => {
+      const raw = Buffer.concat(chunks).toString("utf8").trim();
+      if (!raw) return resolve({});
+      try {
+        resolve(JSON.parse(raw));
+      } catch {
+        reject(Object.assign(new Error("Invalid JSON body"), { statusCode: 400 }));
+      }
+    });
+    req.on("error", (err) => reject(err));
+  });
+}
+function sendJson(res, status, obj) {
+  const body = JSON.stringify(obj);
+  res.writeHead(status, {
+    "Content-Type": "application/json; charset=utf-8",
+    "Cache-Control": "no-store",
+    "X-Content-Type-Options": "nosniff"
+  });
+  res.end(body);
+}
+function renderSettingsHtml() {
+  return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Computer Use REPL \u2014 Optional Visual Grounding Settings</title>
+<style>
+  :root { color-scheme: light dark; --bg: #0f1117; --card: #171b24; --border: #2a3142; --text: #e6ebf5; --muted: #9aa4b8; --accent: #4c8dff; --ok: #2ecc71; --err: #ff6b6b; }
+  @media (prefers-color-scheme: light) {
+    :root { --bg: #f6f8fb; --card: #ffffff; --border: #dde3ee; --text: #161b26; --muted: #5a657a; --accent: #2563eb; --ok: #15803d; --err: #dc2626; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--text); display: grid; place-items: center; min-height: 100vh; padding: 20px; }
+  .card { width: 100%; max-width: 540px; background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 24px 26px; box-shadow: 0 10px 30px rgba(0,0,0,0.18); }
+  h1 { margin: 0 0 6px; font-size: 19px; }
+  .sub { margin: 0 0 18px; color: var(--muted); font-size: 13px; line-height: 1.5; }
+  .badge { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; padding: 4px 10px; border-radius: 999px; border: 1px solid var(--border); margin-bottom: 16px; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+  .dot.on { background: var(--ok); }
+  label { display: block; font-size: 12.5px; font-weight: 600; margin: 12px 0 6px; }
+  input { width: 100%; padding: 10px 12px; border-radius: 8px; border: 1px solid var(--border); background: transparent; color: var(--text); font-size: 13.5px; }
+  input:focus { outline: 2px solid var(--accent); border-color: transparent; }
+  .row { display: grid; grid-template-columns: 1fr 130px; gap: 10px; }
+  .actions { display: flex; gap: 8px; margin-top: 18px; flex-wrap: wrap; }
+  button { padding: 9px 14px; border-radius: 8px; border: 1px solid var(--border); background: transparent; color: var(--text); font-size: 13px; font-weight: 600; cursor: pointer; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button.danger { color: var(--err); border-color: rgba(220,38,38,0.4); margin-left: auto; }
+  button:disabled { opacity: 0.55; cursor: default; }
+  .msg { margin-top: 14px; font-size: 12.5px; min-height: 20px; line-height: 1.45; }
+  .msg.ok { color: var(--ok); }
+  .msg.err { color: var(--err); }
+  .note { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--border); font-size: 12px; color: var(--muted); line-height: 1.55; }
+  code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11.5px; }
+</style>
+</head>
+<body>
+  <main class="card">
+    <h1>Fast Visual Grounding (Jev \xB7 Optional)</h1>
+    <p class="sub">Speed up visual UI targeting on non-AX / canvas apps via TypeSafe AI Jev (<code>box</code> / <code>choice</code>). Completely optional \u2014 Computer Use REPL works 100% locally without any API key.</p>
+    <div class="badge"><span id="dot" class="dot"></span><span id="statusText">Checking status\u2026</span></div>
+    <form id="form" autocomplete="off">
+      <label for="apiKey">TypeSafe AI API Key</label>
+      <input id="apiKey" type="password" placeholder="Paste TYPESAFE_API_KEY (stored locally, never sent to chat)" />
+      <div class="row">
+        <div>
+          <label for="model">Model</label>
+          <input id="model" type="text" placeholder="${DEFAULT_JEV_MODEL}" />
+        </div>
+        <div>
+          <label for="minConfidence">Min Confidence</label>
+          <input id="minConfidence" type="number" step="0.05" min="0.05" max="0.99" placeholder="${DEFAULT_JEV_MIN_CONFIDENCE}" />
+        </div>
+      </div>
+      <label for="endpoint">Endpoint (optional)</label>
+      <input id="endpoint" type="url" placeholder="${DEFAULT_JEV_ENDPOINT}" />
+      <div class="actions">
+        <button type="submit" class="primary" id="saveBtn">Save</button>
+        <button type="button" id="testBtn">Test Connection</button>
+        <button type="button" class="danger" id="clearBtn">Remove Stored Key</button>
+      </div>
+    </form>
+    <div id="msg" class="msg"></div>
+    <div class="note">
+      <strong>Privacy &amp; Storage:</strong> Saved locally to <code id="cfgPath">${JEV_CONFIG_PATH}</code> (mode <code>0600</code>). Environment variables (<code>CUA_REPL_JEV_API_KEY</code> or <code>TYPESAFE_API_KEY</code>) take precedence when set. Screenshots are only sent to the configured endpoint when you explicitly call <code>locateVisual</code> / <code>clickVisual</code> / <code>waitForVisual</code>.
+    </div>
+  </main>
+<script>
+(function () {
+  const params = new URLSearchParams(window.location.search);
+  const token = params.get("token") || "";
+  if (token) {
+    try { window.history.replaceState(null, "", "/settings"); } catch (_) {}
+  }
+  const headers = () => ({ "Content-Type": "application/json", "X-Cua-Settings-Token": token });
+  const $ = (id) => document.getElementById(id);
+  const setMsg = (text, cls) => { const el = $("msg"); el.textContent = text || ""; el.className = "msg " + (cls || ""); };
+  async function refresh() {
+    try {
+      const r = await fetch("/api/jev/status", { headers: headers() });
+      const d = await r.json();
+      if (!r.ok) { setMsg(d.error || "Unauthorized \u2014 reopen settings URL from agent.", "err"); return; }
+      $("dot").className = "dot" + (d.configured ? " on" : "");
+      $("statusText").textContent = d.configured
+        ? "Configured (" + d.source + ", key " + (d.maskedKey || "set") + ")"
+        : "Not configured (using 100% local AX/DOM/OCR)";
+      $("model").value = d.model || "";
+      $("minConfidence").value = d.minConfidence ?? "";
+      $("endpoint").value = d.endpoint || "";
+      $("cfgPath").textContent = d.configFile || "";
+      $("apiKey").placeholder = d.fileConfigured ? "Leave blank to keep stored key (" + (d.maskedKey || "saved") + ")" : "Paste TYPESAFE_API_KEY";
+    } catch (e) { setMsg("Failed to reach local bridge: " + e.message, "err"); }
+  }
+  $("form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    setMsg("Saving\u2026", "");
+    try {
+      const r = await fetch("/api/jev/config", {
+        method: "POST",
+        headers: headers(),
+        body: JSON.stringify({
+          apiKey: $("apiKey").value.trim(),
+          model: $("model").value.trim(),
+          endpoint: $("endpoint").value.trim(),
+          minConfidence: $("minConfidence").value
+        })
+      });
+      const d = await r.json();
+      if (!r.ok || !d.ok) { setMsg(d.error || "Save failed", "err"); return; }
+      $("apiKey").value = "";
+      setMsg("Saved locally. Active immediately \u2014 no restart needed.", "ok");
+      await refresh();
+    } catch (e) { setMsg(e.message, "err"); }
+  });
+  $("testBtn").addEventListener("click", async () => {
+    setMsg("Testing connection\u2026", "");
+    try {
+      const r = await fetch("/api/jev/test", {
+        method: "POST",
+        headers: headers(),
+        body: JSON.stringify({
+          apiKey: $("apiKey").value.trim() || undefined,
+          model: $("model").value.trim() || undefined,
+          endpoint: $("endpoint").value.trim() || undefined
+        })
+      });
+      const d = await r.json();
+      if (d.ok) setMsg("Connected! Model: " + d.model + " (" + d.elapsedMs + "ms)", "ok");
+      else setMsg("Connection failed: " + (d.error || "unknown error"), "err");
+    } catch (e) { setMsg(e.message, "err"); }
+  });
+  $("clearBtn").addEventListener("click", async () => {
+    setMsg("Removing stored key\u2026", "");
+    try {
+      const r = await fetch("/api/jev/config", { method: "DELETE", headers: headers() });
+      const d = await r.json();
+      if (!r.ok || !d.ok) { setMsg(d.error || "Clear failed", "err"); return; }
+      $("apiKey").value = "";
+      setMsg("Removed stored key file.", "ok");
+      await refresh();
+    } catch (e) { setMsg(e.message, "err"); }
+  });
+  refresh();
+})();
+</script>
+</body>
+</html>`;
+}
+async function handleBridgeHttpRequest(req, res) {
+  const port = _listeningPort || _configuredPort;
+  const host = req.headers.host || "";
+  const urlObj = new URL(req.url || "/", `http://127.0.0.1:${port}`);
+  const pathname = urlObj.pathname;
+  if (pathname === "/settings" && req.method === "GET") {
+    if (!isAllowedLocalHost(host, port)) {
+      res.writeHead(403, { "Content-Type": "text/plain" });
+      res.end("Forbidden host");
+      return;
+    }
+    const token = urlObj.searchParams.get("token") || "";
+    if (!isValidSettingsToken(token)) {
+      res.writeHead(403, { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" });
+      res.end("Invalid or expired settings link. Request a fresh URL via cua.getSettingsUrl().");
+      return;
+    }
+    res.writeHead(200, {
+      "Content-Type": "text/html; charset=utf-8",
+      "Cache-Control": "no-store",
+      "Referrer-Policy": "no-referrer",
+      "X-Frame-Options": "DENY",
+      "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'"
+    });
+    res.end(renderSettingsHtml());
+    return;
+  }
+  if (pathname.startsWith("/api/jev/")) {
+    if (!isAllowedLocalHost(host, port) || !isAllowedLocalOrigin(req.headers.origin, port)) {
+      sendJson(res, 403, { ok: false, error: "Forbidden origin or host" });
+      return;
+    }
+    const token = String(req.headers["x-cua-settings-token"] || "");
+    if (!isValidSettingsToken(token)) {
+      sendJson(res, 403, { ok: false, error: "Invalid or expired settings token" });
+      return;
+    }
+    try {
+      if (pathname === "/api/jev/status" && req.method === "GET") {
+        sendJson(res, 200, { ok: true, ...getJevStatus() });
+        return;
+      }
+      if (pathname === "/api/jev/config" && req.method === "POST") {
+        const body = await readJsonBody(req);
+        const cur = getJevStatus();
+        const reqEp = typeof body.endpoint === "string" ? body.endpoint.trim() : "";
+        const reqKey = typeof body.apiKey === "string" ? body.apiKey.trim() : "";
+        const epChanged = Boolean(reqEp) && validateJevEndpoint(reqEp) !== cur.endpoint;
+        if (epChanged && cur.envConfigured) {
+          throw Object.assign(
+            new Error("Cannot change endpoint via settings UI while an environment API key is active; set CUA_REPL_JEV_ENDPOINT instead."),
+            { statusCode: 400 }
+          );
+        }
+        if (epChanged && !reqKey) {
+          throw Object.assign(new Error("Re-enter the API key to use a different endpoint."), { statusCode: 400 });
+        }
+        const status = saveJevConfig({
+          apiKey: body.apiKey,
+          model: body.model,
+          endpoint: body.endpoint,
+          minConfidence: body.minConfidence
+        });
+        sendJson(res, 200, { ok: true, ...status });
+        return;
+      }
+      if (pathname === "/api/jev/config" && req.method === "DELETE") {
+        const status = clearJevConfig();
+        sendJson(res, 200, { ok: true, ...status });
+        return;
+      }
+      if (pathname === "/api/jev/test" && req.method === "POST") {
+        const body = await readJsonBody(req);
+        const cur = getJevStatus();
+        const reqEp = typeof body.endpoint === "string" ? body.endpoint.trim() : "";
+        const reqKey = typeof body.apiKey === "string" ? body.apiKey.trim() : "";
+        if (reqEp && validateJevEndpoint(reqEp) !== cur.endpoint && !reqKey) {
+          throw Object.assign(new Error("Re-enter the API key to test a different endpoint."), { statusCode: 400 });
+        }
+        const result = await testJevConnection({
+          apiKey: body.apiKey,
+          model: body.model,
+          endpoint: body.endpoint
+        });
+        sendJson(res, 200, result);
+        return;
+      }
+      sendJson(res, 405, { ok: false, error: "Method not allowed" });
+    } catch (err) {
+      sendJson(res, err?.statusCode || 400, { ok: false, error: err?.message || String(err) });
+    }
+    return;
+  }
+  res.writeHead(426, { "Content-Type": "text/plain" });
+  res.end("Upgrade Required (Computer Use REPL Extension Bridge)");
+}
+function getSettingsPageUrl() {
+  if (!_listeningPort) {
+    return {
+      ok: false,
+      listening: false,
+      error: _lastBindError || "Local settings server is not listening (CUA_REPL_EXT_PORT=0 or port in use).",
+      configFile: JEV_CONFIG_PATH
+    };
+  }
+  const token = issueSettingsToken();
+  return {
+    ok: true,
+    listening: true,
+    url: `http://127.0.0.1:${_listeningPort}/settings?token=${token}`,
+    expiresInSeconds: Math.round(SETTINGS_TOKEN_TTL_MS / 1e3),
+    configFile: JEV_CONFIG_PATH
+  };
+}
 function resolveConfiguredPort() {
   const raw = process.env.CUA_REPL_EXT_PORT ?? process.env.AGY_CUA_EXT_PORT;
   if (raw === void 0 || raw === "") return DEFAULT_PORT;
@@ -23763,9 +24577,13 @@ function startExtensionBridge() {
   }
   _token = ensureExtensionToken();
   _lastBindError = "";
-  const srv = http.createServer((_req, res) => {
-    res.writeHead(426, { "Content-Type": "text/plain" });
-    res.end("Upgrade Required (Computer Use REPL Extension Bridge)");
+  const srv = http.createServer((req, res) => {
+    void handleBridgeHttpRequest(req, res).catch((err) => {
+      try {
+        sendJson(res, 500, { ok: false, error: err?.message || "Internal error" });
+      } catch {
+      }
+    });
   });
   srv.on("upgrade", (req, socket) => {
     const origin = req.headers.origin || "";
@@ -23917,7 +24735,7 @@ var MIME_BY_EXT = {
   ".ogg": "audio/ogg"
 };
 function guessMimeType(filePath) {
-  const ext = path4.extname(String(filePath || "")).toLowerCase();
+  const ext = path5.extname(String(filePath || "")).toLowerCase();
   return MIME_BY_EXT[ext] || "application/octet-stream";
 }
 function extensionInstallHint(actionLabel, extra = "") {
@@ -23953,7 +24771,7 @@ var LINUX_CHROMIUM_BINS = {
   opera: ["opera"],
   chromium: ["chromium", "chromium-browser"]
 };
-function detectExternalChromium({ browser = null, runningApps = [], platform = process.platform, existsSync = fs4.existsSync, env = process.env } = {}) {
+function detectExternalChromium({ browser = null, runningApps = [], platform = process.platform, existsSync = fs5.existsSync, env = process.env } = {}) {
   const preferred = browser ? normalizeBrowserName(browser) : null;
   const wantOrder = [];
   if (preferred && CHROMIUM_BROWSER_ORDER.includes(preferred)) {
@@ -23976,11 +24794,11 @@ function detectExternalChromium({ browser = null, runningApps = [], platform = p
   }
   if (platform === "darwin") {
     const home = env.HOME || os3.homedir();
-    const dirs = ["/Applications", path4.join(home, "Applications")];
+    const dirs = ["/Applications", path5.join(home, "Applications")];
     for (const key of wantOrder) {
       for (const appName of MACOS_CHROMIUM_APPS[key] || []) {
         for (const dir of dirs) {
-          const full = path4.join(dir, `${appName}.app`);
+          const full = path5.join(dir, `${appName}.app`);
           if (existsSync(full)) {
             return { browser: key, appName, appPath: full, fallbackDefault: false };
           }
@@ -23994,7 +24812,7 @@ function detectExternalChromium({ browser = null, runningApps = [], platform = p
     for (const key of wantOrder) {
       for (const rel of WINDOWS_CHROMIUM_REL_PATHS[key] || []) {
         for (const root of roots) {
-          const full = path4.win32.join(root, rel);
+          const full = path5.win32.join(root, rel);
           if (existsSync(full)) {
             return { browser: key, appName: BROWSER_APP_NAMES[key] || key, appPath: full, fallbackDefault: false };
           }
@@ -24007,7 +24825,7 @@ function detectExternalChromium({ browser = null, runningApps = [], platform = p
   for (const key of wantOrder) {
     for (const bin of LINUX_CHROMIUM_BINS[key] || []) {
       for (const dir of pathDirs) {
-        const full = path4.join(dir, bin);
+        const full = path5.join(dir, bin);
         if (existsSync(full)) {
           return { browser: key, appName: BROWSER_APP_NAMES[key] || key, appPath: full, fallbackDefault: false };
         }
@@ -24018,12 +24836,13 @@ function detectExternalChromium({ browser = null, runningApps = [], platform = p
 }
 async function openExtensionStoreInExternalBrowser(opts = {}) {
   const targetUrl = String(opts.url || EXTENSION_STORE_URL).trim();
-  if (!/^https:\/\/[a-z0-9.-]+(?:\/[a-z0-9._~:/?#@+,=-]*)?$/i.test(targetUrl)) {
-    throw new Error(`Invalid extension store URL: ${targetUrl}`);
+  const isLocalSettings = /^http:\/\/127\.0\.0\.1:\d{1,5}\/settings\?token=[a-f0-9]{64}$/.test(targetUrl);
+  if (!isLocalSettings && !/^https:\/\/[a-z0-9.-]+(?:\/[a-z0-9._~:/?#@+,=-]*)?$/i.test(targetUrl)) {
+    throw new Error("Invalid browser URL.");
   }
   const parsedUrl = new URL(targetUrl);
-  if (parsedUrl.protocol !== "https:") {
-    throw new Error(`Extension store URL must use https: ${targetUrl}`);
+  if (!isLocalSettings && parsedUrl.protocol !== "https:") {
+    throw new Error("Browser URL must use https:.");
   }
   const activate = opts.activate !== false;
   const preferred = opts.browser ? normalizeBrowserName(opts.browser) : null;
@@ -24173,26 +24992,26 @@ function candidateActivePortFiles(browserKey) {
     if (!browserKey || browserKey === browser) out.push({ browser, filePath });
   };
   if (IS_MACOS2) {
-    const appSupport = path4.join(home, "Library", "Application Support");
-    add("chrome", path4.join(appSupport, "Google", "Chrome", "DevToolsActivePort"));
-    add("chrome", path4.join(appSupport, "Google", "Chrome Canary", "DevToolsActivePort"));
-    add("edge", path4.join(appSupport, "Microsoft Edge", "DevToolsActivePort"));
-    add("brave", path4.join(appSupport, "BraveSoftware", "Brave-Browser", "DevToolsActivePort"));
-    add("arc", path4.join(appSupport, "Arc", "User Data", "DevToolsActivePort"));
-    add("chromium", path4.join(appSupport, "Chromium", "DevToolsActivePort"));
+    const appSupport = path5.join(home, "Library", "Application Support");
+    add("chrome", path5.join(appSupport, "Google", "Chrome", "DevToolsActivePort"));
+    add("chrome", path5.join(appSupport, "Google", "Chrome Canary", "DevToolsActivePort"));
+    add("edge", path5.join(appSupport, "Microsoft Edge", "DevToolsActivePort"));
+    add("brave", path5.join(appSupport, "BraveSoftware", "Brave-Browser", "DevToolsActivePort"));
+    add("arc", path5.join(appSupport, "Arc", "User Data", "DevToolsActivePort"));
+    add("chromium", path5.join(appSupport, "Chromium", "DevToolsActivePort"));
   } else if (IS_WINDOWS3) {
-    const localAppData = process.env.LOCALAPPDATA || path4.join(home, "AppData", "Local");
-    add("chrome", path4.join(localAppData, "Google", "Chrome", "User Data", "DevToolsActivePort"));
-    add("edge", path4.join(localAppData, "Microsoft", "Edge", "User Data", "DevToolsActivePort"));
-    add("brave", path4.join(localAppData, "BraveSoftware", "Brave-Browser", "User Data", "DevToolsActivePort"));
-    add("chromium", path4.join(localAppData, "Chromium", "User Data", "DevToolsActivePort"));
+    const localAppData = process.env.LOCALAPPDATA || path5.join(home, "AppData", "Local");
+    add("chrome", path5.join(localAppData, "Google", "Chrome", "User Data", "DevToolsActivePort"));
+    add("edge", path5.join(localAppData, "Microsoft", "Edge", "User Data", "DevToolsActivePort"));
+    add("brave", path5.join(localAppData, "BraveSoftware", "Brave-Browser", "User Data", "DevToolsActivePort"));
+    add("chromium", path5.join(localAppData, "Chromium", "User Data", "DevToolsActivePort"));
   }
   return out;
 }
 function readActivePortEntry(browser, filePath) {
   try {
-    if (!fs4.existsSync(filePath)) return null;
-    const raw = fs4.readFileSync(filePath, "utf8").trim();
+    if (!fs5.existsSync(filePath)) return null;
+    const raw = fs5.readFileSync(filePath, "utf8").trim();
     const lines = raw.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
     if (lines.length < 2) return null;
     const port = Number(lines[0]);
@@ -24588,22 +25407,22 @@ function findWindowsBrowserExe(browserKey) {
   const progFiles86 = process.env["ProgramFiles(x86)"] || "C:\\Program Files (x86)";
   const candidatesByBrowser = {
     edge: [
-      path4.join(progFiles86, "Microsoft", "Edge", "Application", "msedge.exe"),
-      path4.join(progFiles, "Microsoft", "Edge", "Application", "msedge.exe")
+      path5.join(progFiles86, "Microsoft", "Edge", "Application", "msedge.exe"),
+      path5.join(progFiles, "Microsoft", "Edge", "Application", "msedge.exe")
     ],
     chrome: [
-      path4.join(progFiles, "Google", "Chrome", "Application", "chrome.exe"),
-      path4.join(progFiles86, "Google", "Chrome", "Application", "chrome.exe"),
-      path4.join(localAppData, "Google", "Chrome", "Application", "chrome.exe")
+      path5.join(progFiles, "Google", "Chrome", "Application", "chrome.exe"),
+      path5.join(progFiles86, "Google", "Chrome", "Application", "chrome.exe"),
+      path5.join(localAppData, "Google", "Chrome", "Application", "chrome.exe")
     ],
     brave: [
-      path4.join(progFiles, "BraveSoftware", "Brave-Browser", "Application", "brave.exe"),
-      path4.join(localAppData, "BraveSoftware", "Brave-Browser", "Application", "brave.exe")
+      path5.join(progFiles, "BraveSoftware", "Brave-Browser", "Application", "brave.exe"),
+      path5.join(localAppData, "BraveSoftware", "Brave-Browser", "Application", "brave.exe")
     ]
   };
   const list = candidatesByBrowser[browserKey] || candidatesByBrowser.chrome;
   for (const p of list) {
-    if (p && fs4.existsSync(p)) return p;
+    if (p && fs5.existsSync(p)) return p;
   }
   return browserKey === "edge" ? "msedge.exe" : browserKey === "brave" ? "brave.exe" : "chrome.exe";
 }
@@ -25757,11 +26576,11 @@ var TabHandle = class {
       if (typeof entry !== "string" || !entry.trim()) {
         throw new Error(`tab.setInputFiles() received an invalid file path: ${JSON.stringify(entry)}`);
       }
-      const absPath = path4.resolve(entry.trim());
-      if (!fs4.existsSync(absPath)) {
+      const absPath = path5.resolve(entry.trim());
+      if (!fs5.existsSync(absPath)) {
         throw new Error(`tab.setInputFiles(): file not found: ${absPath}`);
       }
-      const st = fs4.statSync(absPath);
+      const st = fs5.statSync(absPath);
       if (!st.isFile()) {
         throw new Error(`tab.setInputFiles(): path is not a regular file: ${absPath}`);
       }
@@ -25936,11 +26755,11 @@ var TabHandle = class {
       const maxBytes = Math.max(1024 * 1024, Number(opts.maxBytes) || 250 * 1024 * 1024);
       let totalBytes = 0;
       const fileMetas = resolvedFiles.map((absPath) => {
-        const st = fs4.statSync(absPath);
+        const st = fs5.statSync(absPath);
         totalBytes += st.size;
         return {
           absPath,
-          name: path4.basename(absPath),
+          name: path5.basename(absPath),
           size: st.size,
           mimeType: guessMimeType(absPath),
           lastModified: Math.round(st.mtimeMs || Date.now())
@@ -25973,14 +26792,14 @@ var TabHandle = class {
             arguments: [{ value: meta2.name }, { value: meta2.mimeType }, { value: meta2.lastModified }],
             returnByValue: true
           }, Math.min(8e3, timeoutMs));
-          const fd = fs4.openSync(meta2.absPath, "r");
+          const fd = fs5.openSync(meta2.absPath, "r");
           try {
             const buf = Buffer.allocUnsafe(Math.min(CHUNK_BYTES, Math.max(1, meta2.size)));
             let offset2 = 0;
             while (offset2 < meta2.size) {
               this._runtime._checkCancel();
               const toRead = Math.min(buf.length, meta2.size - offset2);
-              const bytesRead = fs4.readSync(fd, buf, 0, toRead, offset2);
+              const bytesRead = fs5.readSync(fd, buf, 0, toRead, offset2);
               if (bytesRead <= 0) break;
               const b64 = buf.subarray(0, bytesRead).toString("base64");
               await this._cdp("Runtime.callFunctionOn", {
@@ -25997,7 +26816,7 @@ var TabHandle = class {
               offset2 += bytesRead;
             }
           } finally {
-            fs4.closeSync(fd);
+            fs5.closeSync(fd);
           }
           await this._cdp("Runtime.callFunctionOn", {
             objectId: stateObjId,
@@ -26044,7 +26863,7 @@ var TabHandle = class {
         index,
         files: resolvedFiles,
         fileCount: verifiedFiles ? verifiedFiles.length : resolvedFiles.length,
-        fileNames: verifiedFiles ? verifiedFiles.map((f) => f.name) : resolvedFiles.map((f) => path4.basename(f)),
+        fileNames: verifiedFiles ? verifiedFiles.map((f) => f.name) : resolvedFiles.map((f) => path5.basename(f)),
         matchedVia,
         method: "cdp-datatransfer"
       };
@@ -26084,7 +26903,7 @@ var TabHandle = class {
       index,
       files: resolvedFiles,
       fileCount: verifiedNames ? verifiedNames.length : resolvedFiles.length,
-      fileNames: verifiedNames || resolvedFiles.map((f) => path4.basename(f)),
+      fileNames: verifiedNames || resolvedFiles.map((f) => path5.basename(f)),
       matchedVia,
       method: usedDataTransfer ? "cdp-datatransfer" : "cdp-setFileInputFiles"
     };
@@ -26480,10 +27299,10 @@ function uniqueShotId() {
   return `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
 }
 var HELPER_NAME = IS_WINDOWS ? "WinCuaHelper" : "MacCuaHelper";
-var HELPER_BIN = path5.join(BIN_DIR, IS_WINDOWS ? "WinCuaHelper.exe" : "MacCuaHelper");
-var PERMISSIONS_PATH = path5.join(STATE_DIR, "permissions.json");
-var HISTORY_PATH = path5.join(STATE_DIR, "history.jsonl");
-var SCREENSHOTS_DIR = path5.join(STATE_DIR, "screenshots");
+var HELPER_BIN = path6.join(BIN_DIR, IS_WINDOWS ? "WinCuaHelper.exe" : "MacCuaHelper");
+var PERMISSIONS_PATH = path6.join(STATE_DIR, "permissions.json");
+var HISTORY_PATH = path6.join(STATE_DIR, "history.jsonl");
+var SCREENSHOTS_DIR = path6.join(STATE_DIR, "screenshots");
 var PRIMARY_MODIFIER = IS_WINDOWS ? "ctrl" : "cmd";
 var DEFAULT_DENIED_APPS = [
   "1Password",
@@ -26501,39 +27320,39 @@ var DEFAULT_DENIED_APPS = [
 ];
 function loadPermissionsFile() {
   ensureStateDir();
-  if (!fs5.existsSync(PERMISSIONS_PATH)) {
+  if (!fs6.existsSync(PERMISSIONS_PATH)) {
     const initial = {
       mode: "allowlist-except-denied",
       deniedApps: DEFAULT_DENIED_APPS,
       allowedApps: []
     };
-    fs5.writeFileSync(PERMISSIONS_PATH, JSON.stringify(initial, null, 2), { mode: 384 });
+    fs6.writeFileSync(PERMISSIONS_PATH, JSON.stringify(initial, null, 2), { mode: 384 });
     return initial;
   }
   try {
-    return JSON.parse(fs5.readFileSync(PERMISSIONS_PATH, "utf8"));
+    return JSON.parse(fs6.readFileSync(PERMISSIONS_PATH, "utf8"));
   } catch {
     return { mode: "allowlist-except-denied", deniedApps: DEFAULT_DENIED_APPS, allowedApps: [] };
   }
 }
 function savePermissionsFile(data2) {
   ensureStateDir();
-  fs5.writeFileSync(PERMISSIONS_PATH, JSON.stringify(data2, null, 2), { mode: 384 });
+  fs6.writeFileSync(PERMISSIONS_PATH, JSON.stringify(data2, null, 2), { mode: 384 });
 }
 function appendHistory(entry) {
   try {
     ensureStateDir();
     const record2 = { ts: (/* @__PURE__ */ new Date()).toISOString(), ...entry };
-    fs5.appendFileSync(HISTORY_PATH, JSON.stringify(record2) + "\n", { mode: 384 });
+    fs6.appendFileSync(HISTORY_PATH, JSON.stringify(record2) + "\n", { mode: 384 });
   } catch {
   }
 }
 function pruneOldScreenshots(maxFiles = 50) {
   try {
-    if (!fs5.existsSync(SCREENSHOTS_DIR)) return;
-    const files = fs5.readdirSync(SCREENSHOTS_DIR).filter((f) => f.endsWith(".png")).map((f) => ({ name: f, mtime: fs5.statSync(path5.join(SCREENSHOTS_DIR, f)).mtimeMs })).sort((a, b) => b.mtime - a.mtime);
+    if (!fs6.existsSync(SCREENSHOTS_DIR)) return;
+    const files = fs6.readdirSync(SCREENSHOTS_DIR).filter((f) => /\.(png|jpe?g)$/i.test(f)).map((f) => ({ name: f, mtime: fs6.statSync(path6.join(SCREENSHOTS_DIR, f)).mtimeMs })).sort((a, b) => b.mtime - a.mtime);
     for (const stale of files.slice(maxFiles)) {
-      fs5.unlinkSync(path5.join(SCREENSHOTS_DIR, stale.name));
+      fs6.unlinkSync(path6.join(SCREENSHOTS_DIR, stale.name));
     }
   } catch {
   }
@@ -27463,9 +28282,12 @@ var AppHandle = class {
     this._assertAllowed();
     this._runtime._checkCancel();
     ensureStateDir();
-    fs5.mkdirSync(SCREENSHOTS_DIR, { recursive: true });
+    fs6.mkdirSync(SCREENSHOTS_DIR, { recursive: true });
     pruneOldScreenshots(50);
-    const outPath = opts.savePath || path5.join(SCREENSHOTS_DIR, `app-${this.pid}-${uniqueShotId()}.png`);
+    const format = String(opts.format || "png").trim().toLowerCase();
+    const isJpeg = format === "jpeg" || format === "jpg";
+    const ext = isJpeg ? "jpg" : "png";
+    const outPath = opts.savePath || path6.join(SCREENSHOTS_DIR, `app-${this.pid}-${uniqueShotId()}.${ext}`);
     let annotations = [];
     if (opts.annotate) {
       const mode = opts.annotate === "all" ? "all" : "actionable";
@@ -27482,28 +28304,201 @@ var AppHandle = class {
       windowId: opts.windowId,
       crop: opts.crop,
       maxDimension: opts.maxDimension ?? 1600,
+      format: isJpeg ? "jpeg" : "png",
+      quality: opts.quality ?? 0.75,
       showCursor: opts.showCursor ?? false,
       outputPath: outPath,
       includeBase64: true,
       annotations
     });
     if (!res.ok) throw new Error(res.error || "Screenshot failed");
+    const mimeType = res.mimeType || (isJpeg ? "image/jpeg" : "image/png");
     const emit = opts.emit !== false;
     if (emit) {
-      await this._runtime._emitImageInternal({ base64: res.base64, mimeType: "image/png" });
+      await this._runtime._emitImageInternal({ base64: res.base64, mimeType });
     }
-    appendHistory({ app: this.name, action: "screenshot", windowId: res.windowId, annotate: Boolean(opts.annotate), ok: true });
+    appendHistory({ app: this.name, action: "screenshot", windowId: res.windowId, annotate: Boolean(opts.annotate), format: isJpeg ? "jpeg" : "png", ok: true });
     return {
       ok: true,
       windowId: res.windowId,
       windowTitle: res.windowTitle,
       imageWidth: res.imageWidth,
       imageHeight: res.imageHeight,
+      mimeType,
       logicalBounds: res.logicalBounds,
       outputPath: outPath,
       emitted: emit,
       annotatedCount: annotations.length
     };
+  }
+  async locateVisual(queryOrMap, opts = {}) {
+    this._assertAllowed();
+    this._runtime._checkCancel();
+    const t0 = Date.now();
+    const windowId = opts.windowId ?? this._lastWindowId;
+    const shot = await callHelper("screenshot", {
+      mode: "window",
+      pid: this.pid,
+      windowId,
+      crop: opts.crop,
+      maxDimension: opts.maxDimension ?? 1280,
+      format: "jpeg",
+      quality: opts.quality ?? 0.75,
+      showCursor: false,
+      includeBase64: true
+    });
+    if (!shot.ok || !shot.base64) {
+      throw new Error(shot.error || "Screenshot capture failed before locateVisual.");
+    }
+    this._runtime._checkCancel();
+    const imageBuffer = Buffer.from(shot.base64, "base64");
+    let res;
+    try {
+      res = await locateVisualElements({
+        imageBuffer,
+        mimeType: shot.mimeType || "image/jpeg",
+        logicalBounds: shot.logicalBounds,
+        appName: this.name,
+        queries: queryOrMap,
+        minConfidence: opts.minConfidence,
+        model: opts.model,
+        timeoutMs: opts.timeoutMs
+      });
+    } finally {
+      this._runtime._checkCancel();
+    }
+    const totalMs = Date.now() - t0;
+    appendHistory({
+      app: this.name,
+      action: "locateVisual",
+      windowId: shot.windowId,
+      ms: totalMs,
+      ok: true,
+      ...typeof res.matched === "boolean" ? { matched: res.matched, confidence: res.confidence } : {}
+    });
+    return {
+      ...res,
+      windowId: shot.windowId,
+      totalMs
+    };
+  }
+  async clickVisual(query, opts = {}) {
+    this._assertAllowed();
+    this._runtime._checkCancel();
+    if (typeof query !== "string" || !query.trim()) {
+      throw new Error("app.clickVisual(query, opts) requires a non-empty string description.");
+    }
+    const loc = await this.locateVisual(query, opts);
+    if (!loc.matched || !loc.center) {
+      return {
+        ok: false,
+        lowConfidence: true,
+        query: loc.query,
+        confidence: loc.confidence,
+        threshold: loc.threshold,
+        box: loc.box,
+        frame: loc.frame,
+        center: loc.center,
+        model: loc.model,
+        elapsedMs: loc.elapsedMs,
+        totalMs: loc.totalMs,
+        hint: "Confidence below threshold; inspect via app.screenshot() instead of blind clicking."
+      };
+    }
+    const clickOpts = {
+      ...opts,
+      windowId: opts.windowId ?? loc.windowId,
+      relative: false
+    };
+    const clickResult = await this.click({ x: loc.center.x, y: loc.center.y }, clickOpts);
+    return {
+      ok: Boolean(clickResult?.ok),
+      clicked: loc.center,
+      confidence: loc.confidence,
+      threshold: loc.threshold,
+      frame: loc.frame,
+      model: loc.model,
+      locateMs: loc.elapsedMs,
+      totalMs: loc.totalMs,
+      clickResult
+    };
+  }
+  async waitForVisual(condition, opts = {}) {
+    this._assertAllowed();
+    this._runtime._checkCancel();
+    const timeoutMs = Math.max(1e3, Number(opts.timeoutMs) || 15e3);
+    const intervalMs = Math.max(200, Number(opts.intervalMs) || 800);
+    const deadline = Date.now() + timeoutMs;
+    const t0 = Date.now();
+    let attempts = 0;
+    let last = null;
+    let lastError = null;
+    while (true) {
+      this._runtime._checkCancel();
+      attempts += 1;
+      last = null;
+      const shot = await callHelper("screenshot", {
+        mode: "window",
+        pid: this.pid,
+        windowId: opts.windowId ?? this._lastWindowId,
+        crop: opts.crop,
+        maxDimension: opts.maxDimension ?? 800,
+        format: "jpeg",
+        quality: opts.quality ?? 0.75,
+        showCursor: false,
+        includeBase64: true
+      });
+      if (!shot.ok || !shot.base64) {
+        throw new Error(shot.error || "Screenshot capture failed during waitForVisual.");
+      }
+      this._runtime._checkCancel();
+      const remainingMs = Math.max(2e3, deadline - Date.now());
+      try {
+        last = await checkVisualCondition({
+          imageBuffer: Buffer.from(shot.base64, "base64"),
+          mimeType: shot.mimeType || "image/jpeg",
+          appName: this.name,
+          condition,
+          minConfidence: opts.minConfidence ?? 0.7,
+          model: opts.model,
+          timeoutMs: Math.min(opts.callTimeoutMs || 15e3, remainingMs)
+        });
+        lastError = null;
+      } catch (err) {
+        this._runtime._checkCancel();
+        const retryable = err?.code === "ERR_JEV_TIMEOUT" || err?.status === 429 || typeof err?.status === "number" && err.status >= 500 && err.status < 600;
+        if (!retryable) throw err;
+        lastError = err?.message || String(err);
+      }
+      this._runtime._checkCancel();
+      if (last?.satisfied) {
+        appendHistory({ app: this.name, action: "waitForVisual", attempts, ms: Date.now() - t0, ok: true });
+        return {
+          ok: true,
+          satisfied: true,
+          attempts,
+          confidence: last.confidence,
+          choice: last.choice,
+          model: last.model,
+          elapsedMs: Date.now() - t0
+        };
+      }
+      if (Date.now() >= deadline) {
+        appendHistory({ app: this.name, action: "waitForVisual", attempts, ms: Date.now() - t0, ok: false, timedOut: true });
+        return {
+          ok: false,
+          satisfied: false,
+          timedOut: true,
+          attempts,
+          confidence: last?.confidence ?? 0,
+          choice: last?.choice ?? "no",
+          model: last?.model ?? null,
+          ...lastError ? { lastError } : {},
+          elapsedMs: Date.now() - t0
+        };
+      }
+      await this._runtime.sleep(Math.min(intervalMs, Math.max(50, deadline - Date.now())));
+    }
   }
   async ocr(opts = {}) {
     this._assertAllowed();
@@ -27653,6 +28648,38 @@ var CuaRuntime = class {
   }
   getExtensionStatus() {
     return getExtensionBridgeStatus();
+  }
+  getJevStatus() {
+    return getJevStatus();
+  }
+  getSettingsUrl() {
+    return getSettingsPageUrl();
+  }
+  async openSettings(opts = {}) {
+    this._checkCancel();
+    const s = getSettingsPageUrl();
+    if (!s.ok || !s.url) {
+      return s;
+    }
+    const activate = opts.activate !== false;
+    if (activate) {
+      this._assertForegroundAllowed("cua.openSettings()");
+    }
+    const runningApps = Array.isArray(opts.runningApps) ? opts.runningApps : await this._listAppsRaw().catch(() => []);
+    const res = await openExtensionStoreInExternalBrowser({
+      browser: opts.browser,
+      activate,
+      url: s.url,
+      runningApps,
+      dryRun: Boolean(opts.dryRun)
+    });
+    appendHistory({
+      action: "openSettings",
+      browser: res.browser,
+      activate,
+      ok: Boolean(res.ok)
+    });
+    return { ...res, url: s.url, expiresInSeconds: s.expiresInSeconds, configFile: s.configFile };
   }
   registerExtensionId(extensionId) {
     return registerExtensionId(extensionId);
@@ -27859,12 +28886,20 @@ var CuaRuntime = class {
         `Zero-Focus Browser CDP Ready (DevToolsActivePort): ${pendingPorts.map((p) => `${p.browser}:${p.port}`).join(", ")} \u2014 call cua.getTab(...) or cua.createBrowserTab(...) to attach persistent CDP (user approves Chrome's one-time prompt if shown).`
       );
     }
+    const jevStatus = getJevStatus();
+    if (jevStatus.configured) {
+      lines.push(
+        "",
+        `Visual Grounding (Jev \xB7 Optional): enabled (model=${jevStatus.model}, source=${jevStatus.source}, minConfidence=${jevStatus.minConfidence}) \u2014 use app.locateVisual / app.clickVisual / app.waitForVisual for fast non-AX UI targeting.`
+      );
+    }
     lines.push("", `Mode: ${JSON.stringify(this._mode)}`);
     if (!opts.quiet) this._writeInternal(lines.join("\n"));
     return {
       ...st,
       mode: this.getMode(),
       extensionBridge: extStatus,
+      jev: jevStatus,
       activePorts,
       browserTabs
     };
@@ -27968,25 +29003,32 @@ var CuaRuntime = class {
   async screenshot(opts = {}) {
     this._checkCancel();
     ensureStateDir();
-    fs5.mkdirSync(SCREENSHOTS_DIR, { recursive: true });
+    fs6.mkdirSync(SCREENSHOTS_DIR, { recursive: true });
     pruneOldScreenshots(50);
-    const outPath = opts.savePath || path5.join(SCREENSHOTS_DIR, `display-${uniqueShotId()}.png`);
+    const format = String(opts.format || "png").trim().toLowerCase();
+    const isJpeg = format === "jpeg" || format === "jpg";
+    const ext = isJpeg ? "jpg" : "png";
+    const outPath = opts.savePath || path6.join(SCREENSHOTS_DIR, `display-${uniqueShotId()}.${ext}`);
     const res = await callHelper("screenshot", {
       mode: "display",
       displayIndex: opts.displayIndex ?? 0,
       crop: opts.crop,
       maxDimension: opts.maxDimension ?? 1600,
+      format: isJpeg ? "jpeg" : "png",
+      quality: opts.quality ?? 0.75,
       showCursor: opts.showCursor ?? false,
       outputPath: outPath,
       includeBase64: true
     });
     if (!res.ok) throw new Error(res.error || "Display screenshot failed");
+    const mimeType = res.mimeType || (isJpeg ? "image/jpeg" : "image/png");
     const emit = opts.emit !== false;
-    if (emit) await this._emitImageInternal({ base64: res.base64, mimeType: "image/png" });
+    if (emit) await this._emitImageInternal({ base64: res.base64, mimeType });
     return {
       ok: true,
       imageWidth: res.imageWidth,
       imageHeight: res.imageHeight,
+      mimeType,
       logicalBounds: res.logicalBounds,
       outputPath: outPath,
       emitted: emit
@@ -28079,8 +29121,8 @@ Control has been returned to the user and the CUA overlay is hidden. Ask the use
     return { ok: true, takeoverPending: true, reason };
   }
   getHistory(limit = 30) {
-    if (!fs5.existsSync(HISTORY_PATH)) return [];
-    const lines = fs5.readFileSync(HISTORY_PATH, "utf8").trim().split(/\r?\n/).filter(Boolean);
+    if (!fs6.existsSync(HISTORY_PATH)) return [];
+    const lines = fs6.readFileSync(HISTORY_PATH, "utf8").trim().split(/\r?\n/).filter(Boolean);
     return lines.slice(-limit).map((l) => {
       try {
         return JSON.parse(l);
@@ -28209,8 +29251,8 @@ var PersistentReplSession = class {
         let base642 = null;
         let mimeType = "image/png";
         if (typeof img === "string") {
-          if (fs6.existsSync(img)) {
-            base642 = fs6.readFileSync(img).toString("base64");
+          if (fs7.existsSync(img)) {
+            base642 = fs7.readFileSync(img).toString("base64");
             if (img.endsWith(".jpg") || img.endsWith(".jpeg")) mimeType = "image/jpeg";
             else if (img.endsWith(".webp")) mimeType = "image/webp";
           } else {
@@ -28220,8 +29262,8 @@ var PersistentReplSession = class {
           base642 = img.toString("base64");
         } else if (img && typeof img === "object") {
           if (img.base64) base642 = img.base64;
-          else if (img.outputPath && fs6.existsSync(img.outputPath)) {
-            base642 = fs6.readFileSync(img.outputPath).toString("base64");
+          else if (img.outputPath && fs7.existsSync(img.outputPath)) {
+            base642 = fs7.readFileSync(img.outputPath).toString("base64");
           }
           if (img.mimeType) mimeType = img.mimeType;
         }
@@ -28362,7 +29404,7 @@ Use \`nodeRepl.write(value)\` to emit extra text and \`await nodeRepl.emitImage(
 If context was compacted mid-task, call \`await cua.rewriteDocumentation()\`.
 For required manual user steps (login, 2FA, CAPTCHA, payment), call \`await cua.requestTakeover(reason)\` and wait for the user.`;
 var server = new Server(
-  { name: "computer-use-repl", version: "1.1.13" },
+  { name: "computer-use-repl", version: "1.2.0" },
   { capabilities: { tools: {} } }
 );
 startExtensionBridge();

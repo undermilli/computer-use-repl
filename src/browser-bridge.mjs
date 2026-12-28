@@ -174,12 +174,13 @@ export function detectExternalChromium({ browser = null, runningApps = [], platf
 
 export async function openExtensionStoreInExternalBrowser(opts = {}) {
   const targetUrl = String(opts.url || EXTENSION_STORE_URL).trim();
-  if (!/^https:\/\/[a-z0-9.-]+(?:\/[a-z0-9._~:/?#@+,=-]*)?$/i.test(targetUrl)) {
-    throw new Error(`Invalid extension store URL: ${targetUrl}`);
+  const isLocalSettings = /^http:\/\/127\.0\.0\.1:\d{1,5}\/settings\?token=[a-f0-9]{64}$/.test(targetUrl);
+  if (!isLocalSettings && !/^https:\/\/[a-z0-9.-]+(?:\/[a-z0-9._~:/?#@+,=-]*)?$/i.test(targetUrl)) {
+    throw new Error("Invalid browser URL.");
   }
   const parsedUrl = new URL(targetUrl);
-  if (parsedUrl.protocol !== "https:") {
-    throw new Error(`Extension store URL must use https: ${targetUrl}`);
+  if (!isLocalSettings && parsedUrl.protocol !== "https:") {
+    throw new Error("Browser URL must use https:.");
   }
   const activate = opts.activate !== false;
   const preferred = opts.browser ? normalizeBrowserName(opts.browser) : null;

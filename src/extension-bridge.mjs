@@ -13,10 +13,21 @@ import {
   getNativeMessagingStatus,
   registerAllowedExtensionId
 } from "./native-messaging.mjs";
+import {
+  JEV_CONFIG_PATH,
+  DEFAULT_JEV_ENDPOINT,
+  DEFAULT_JEV_MODEL,
+  DEFAULT_JEV_MIN_CONFIDENCE,
+  validateJevEndpoint,
+  getJevStatus,
+  saveJevConfig,
+  clearJevConfig,
+  testJevConnection
+} from "./jev-client.mjs";
 
 export { OFFICIAL_EXTENSION_ID, EXTENSION_STORE_URL };
 
-const BRIDGE_VERSION = "1.1.13";
+const BRIDGE_VERSION = "1.2.0";
 
 const WS_MAGIC = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 const MAX_FRAME_BYTES = 32 * 1024 * 1024; // 32 MiB (large full-page PNG screenshots)
@@ -324,6 +335,359 @@ let _token = "";
 let _lastBindError = "";
 let _nextClientId = 1;
 const _clients = new Map(); // id -> ExtensionClient
+const _settingsTokens = new Map(); // token -> expiresAtMs
+const SETTINGS_TOKEN_TTL_MS = 15 * 60 * 1000;
+const MAX_SETTINGS_BODY_BYTES = 16 * 1024;
+
+function pruneSettingsTokens() {
+  const now = Date.now();
+  for (const [tok, exp] of _settingsTokens.entries()) {
+    if (exp <= now) _settingsTokens.delete(tok);
+  }
+}
+
+function issueSettingsToken() {
+  pruneSettingsTokens();
+  const tok = crypto.randomBytes(32).toString("hex");
+  _settingsTokens.set(tok, Date.now() + SETTINGS_TOKEN_TTL_MS);
+  // Keep at most 5 active tokens
+  while (_settingsTokens.size > 5) {
+    const oldest = _settingsTokens.keys().next().value;
+    if (!oldest) break;
+    _settingsTokens.delete(oldest);
+  }
+  return tok;
+}
+
+function isValidSettingsToken(raw) {
+  if (typeof raw !== "string" || raw.length !== 64) return false;
+  pruneSettingsTokens();
+  const candidate = Buffer.from(raw, "utf8");
+  for (const tok of _settingsTokens.keys()) {
+    const target = Buffer.from(tok, "utf8");
+    if (target.length === candidate.length && crypto.timingSafeEqual(target, candidate)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function isAllowedLocalHost(hostHeader, port) {
+  if (!hostHeader || typeof hostHeader !== "string") return false;
+  const h = hostHeader.trim().toLowerCase();
+  return h === `127.0.0.1:${port}` || h === `localhost:${port}` || h === `[::1]:${port}`;
+}
+
+function isAllowedLocalOrigin(originHeader, port) {
+  if (!originHeader) return true;
+  const o = String(originHeader).trim().toLowerCase();
+  return o === `http://127.0.0.1:${port}` || o === `http://localhost:${port}` || o === `http://[::1]:${port}`;
+}
+
+function readJsonBody(req) {
+  return new Promise((resolve, reject) => {
+    let total = 0;
+    const chunks = [];
+    req.on("data", (chunk) => {
+      total += chunk.length;
+      if (total > MAX_SETTINGS_BODY_BYTES) {
+        reject(Object.assign(new Error("Payload too large"), { statusCode: 413 }));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on("end", () => {
+      const raw = Buffer.concat(chunks).toString("utf8").trim();
+      if (!raw) return resolve({});
+      try {
+        resolve(JSON.parse(raw));
+      } catch {
+        reject(Object.assign(new Error("Invalid JSON body"), { statusCode: 400 }));
+      }
+    });
+    req.on("error", (err) => reject(err));
+  });
+}
+
+function sendJson(res, status, obj) {
+  const body = JSON.stringify(obj);
+  res.writeHead(status, {
+    "Content-Type": "application/json; charset=utf-8",
+    "Cache-Control": "no-store",
+    "X-Content-Type-Options": "nosniff"
+  });
+  res.end(body);
+}
+
+function renderSettingsHtml() {
+  return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Computer Use REPL — Optional Visual Grounding Settings</title>
+<style>
+  :root { color-scheme: light dark; --bg: #0f1117; --card: #171b24; --border: #2a3142; --text: #e6ebf5; --muted: #9aa4b8; --accent: #4c8dff; --ok: #2ecc71; --err: #ff6b6b; }
+  @media (prefers-color-scheme: light) {
+    :root { --bg: #f6f8fb; --card: #ffffff; --border: #dde3ee; --text: #161b26; --muted: #5a657a; --accent: #2563eb; --ok: #15803d; --err: #dc2626; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--text); display: grid; place-items: center; min-height: 100vh; padding: 20px; }
+  .card { width: 100%; max-width: 540px; background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 24px 26px; box-shadow: 0 10px 30px rgba(0,0,0,0.18); }
+  h1 { margin: 0 0 6px; font-size: 19px; }
+  .sub { margin: 0 0 18px; color: var(--muted); font-size: 13px; line-height: 1.5; }
+  .badge { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; padding: 4px 10px; border-radius: 999px; border: 1px solid var(--border); margin-bottom: 16px; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+  .dot.on { background: var(--ok); }
+  label { display: block; font-size: 12.5px; font-weight: 600; margin: 12px 0 6px; }
+  input { width: 100%; padding: 10px 12px; border-radius: 8px; border: 1px solid var(--border); background: transparent; color: var(--text); font-size: 13.5px; }
+  input:focus { outline: 2px solid var(--accent); border-color: transparent; }
+  .row { display: grid; grid-template-columns: 1fr 130px; gap: 10px; }
+  .actions { display: flex; gap: 8px; margin-top: 18px; flex-wrap: wrap; }
+  button { padding: 9px 14px; border-radius: 8px; border: 1px solid var(--border); background: transparent; color: var(--text); font-size: 13px; font-weight: 600; cursor: pointer; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button.danger { color: var(--err); border-color: rgba(220,38,38,0.4); margin-left: auto; }
+  button:disabled { opacity: 0.55; cursor: default; }
+  .msg { margin-top: 14px; font-size: 12.5px; min-height: 20px; line-height: 1.45; }
+  .msg.ok { color: var(--ok); }
+  .msg.err { color: var(--err); }
+  .note { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--border); font-size: 12px; color: var(--muted); line-height: 1.55; }
+  code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11.5px; }
+</style>
+</head>
+<body>
+  <main class="card">
+    <h1>Fast Visual Grounding (Jev · Optional)</h1>
+    <p class="sub">Speed up visual UI targeting on non-AX / canvas apps via TypeSafe AI Jev (<code>box</code> / <code>choice</code>). Completely optional — Computer Use REPL works 100% locally without any API key.</p>
+    <div class="badge"><span id="dot" class="dot"></span><span id="statusText">Checking status…</span></div>
+    <form id="form" autocomplete="off">
+      <label for="apiKey">TypeSafe AI API Key</label>
+      <input id="apiKey" type="password" placeholder="Paste TYPESAFE_API_KEY (stored locally, never sent to chat)" />
+      <div class="row">
+        <div>
+          <label for="model">Model</label>
+          <input id="model" type="text" placeholder="${DEFAULT_JEV_MODEL}" />
+        </div>
+        <div>
+          <label for="minConfidence">Min Confidence</label>
+          <input id="minConfidence" type="number" step="0.05" min="0.05" max="0.99" placeholder="${DEFAULT_JEV_MIN_CONFIDENCE}" />
+        </div>
+      </div>
+      <label for="endpoint">Endpoint (optional)</label>
+      <input id="endpoint" type="url" placeholder="${DEFAULT_JEV_ENDPOINT}" />
+      <div class="actions">
+        <button type="submit" class="primary" id="saveBtn">Save</button>
+        <button type="button" id="testBtn">Test Connection</button>
+        <button type="button" class="danger" id="clearBtn">Remove Stored Key</button>
+      </div>
+    </form>
+    <div id="msg" class="msg"></div>
+    <div class="note">
+      <strong>Privacy &amp; Storage:</strong> Saved locally to <code id="cfgPath">${JEV_CONFIG_PATH}</code> (mode <code>0600</code>). Environment variables (<code>CUA_REPL_JEV_API_KEY</code> or <code>TYPESAFE_API_KEY</code>) take precedence when set. Screenshots are only sent to the configured endpoint when you explicitly call <code>locateVisual</code> / <code>clickVisual</code> / <code>waitForVisual</code>.
+    </div>
+  </main>
+<script>
+(function () {
+  const params = new URLSearchParams(window.location.search);
+  const token = params.get("token") || "";
+  if (token) {
+    try { window.history.replaceState(null, "", "/settings"); } catch (_) {}
+  }
+  const headers = () => ({ "Content-Type": "application/json", "X-Cua-Settings-Token": token });
+  const $ = (id) => document.getElementById(id);
+  const setMsg = (text, cls) => { const el = $("msg"); el.textContent = text || ""; el.className = "msg " + (cls || ""); };
+  async function refresh() {
+    try {
+      const r = await fetch("/api/jev/status", { headers: headers() });
+      const d = await r.json();
+      if (!r.ok) { setMsg(d.error || "Unauthorized — reopen settings URL from agent.", "err"); return; }
+      $("dot").className = "dot" + (d.configured ? " on" : "");
+      $("statusText").textContent = d.configured
+        ? "Configured (" + d.source + ", key " + (d.maskedKey || "set") + ")"
+        : "Not configured (using 100% local AX/DOM/OCR)";
+      $("model").value = d.model || "";
+      $("minConfidence").value = d.minConfidence ?? "";
+      $("endpoint").value = d.endpoint || "";
+      $("cfgPath").textContent = d.configFile || "";
+      $("apiKey").placeholder = d.fileConfigured ? "Leave blank to keep stored key (" + (d.maskedKey || "saved") + ")" : "Paste TYPESAFE_API_KEY";
+    } catch (e) { setMsg("Failed to reach local bridge: " + e.message, "err"); }
+  }
+  $("form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    setMsg("Saving…", "");
+    try {
+      const r = await fetch("/api/jev/config", {
+        method: "POST",
+        headers: headers(),
+        body: JSON.stringify({
+          apiKey: $("apiKey").value.trim(),
+          model: $("model").value.trim(),
+          endpoint: $("endpoint").value.trim(),
+          minConfidence: $("minConfidence").value
+        })
+      });
+      const d = await r.json();
+      if (!r.ok || !d.ok) { setMsg(d.error || "Save failed", "err"); return; }
+      $("apiKey").value = "";
+      setMsg("Saved locally. Active immediately — no restart needed.", "ok");
+      await refresh();
+    } catch (e) { setMsg(e.message, "err"); }
+  });
+  $("testBtn").addEventListener("click", async () => {
+    setMsg("Testing connection…", "");
+    try {
+      const r = await fetch("/api/jev/test", {
+        method: "POST",
+        headers: headers(),
+        body: JSON.stringify({
+          apiKey: $("apiKey").value.trim() || undefined,
+          model: $("model").value.trim() || undefined,
+          endpoint: $("endpoint").value.trim() || undefined
+        })
+      });
+      const d = await r.json();
+      if (d.ok) setMsg("Connected! Model: " + d.model + " (" + d.elapsedMs + "ms)", "ok");
+      else setMsg("Connection failed: " + (d.error || "unknown error"), "err");
+    } catch (e) { setMsg(e.message, "err"); }
+  });
+  $("clearBtn").addEventListener("click", async () => {
+    setMsg("Removing stored key…", "");
+    try {
+      const r = await fetch("/api/jev/config", { method: "DELETE", headers: headers() });
+      const d = await r.json();
+      if (!r.ok || !d.ok) { setMsg(d.error || "Clear failed", "err"); return; }
+      $("apiKey").value = "";
+      setMsg("Removed stored key file.", "ok");
+      await refresh();
+    } catch (e) { setMsg(e.message, "err"); }
+  });
+  refresh();
+})();
+</script>
+</body>
+</html>`;
+}
+
+async function handleBridgeHttpRequest(req, res) {
+  const port = _listeningPort || _configuredPort;
+  const host = req.headers.host || "";
+  const urlObj = new URL(req.url || "/", `http://127.0.0.1:${port}`);
+  const pathname = urlObj.pathname;
+
+  if (pathname === "/settings" && req.method === "GET") {
+    if (!isAllowedLocalHost(host, port)) {
+      res.writeHead(403, { "Content-Type": "text/plain" });
+      res.end("Forbidden host");
+      return;
+    }
+    const token = urlObj.searchParams.get("token") || "";
+    if (!isValidSettingsToken(token)) {
+      res.writeHead(403, { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" });
+      res.end("Invalid or expired settings link. Request a fresh URL via cua.getSettingsUrl().");
+      return;
+    }
+    res.writeHead(200, {
+      "Content-Type": "text/html; charset=utf-8",
+      "Cache-Control": "no-store",
+      "Referrer-Policy": "no-referrer",
+      "X-Frame-Options": "DENY",
+      "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'"
+    });
+    res.end(renderSettingsHtml());
+    return;
+  }
+
+  if (pathname.startsWith("/api/jev/")) {
+    if (!isAllowedLocalHost(host, port) || !isAllowedLocalOrigin(req.headers.origin, port)) {
+      sendJson(res, 403, { ok: false, error: "Forbidden origin or host" });
+      return;
+    }
+    const token = String(req.headers["x-cua-settings-token"] || "");
+    if (!isValidSettingsToken(token)) {
+      sendJson(res, 403, { ok: false, error: "Invalid or expired settings token" });
+      return;
+    }
+
+    try {
+      if (pathname === "/api/jev/status" && req.method === "GET") {
+        sendJson(res, 200, { ok: true, ...getJevStatus() });
+        return;
+      }
+      if (pathname === "/api/jev/config" && req.method === "POST") {
+        const body = await readJsonBody(req);
+        const cur = getJevStatus();
+        const reqEp = typeof body.endpoint === "string" ? body.endpoint.trim() : "";
+        const reqKey = typeof body.apiKey === "string" ? body.apiKey.trim() : "";
+        const epChanged = Boolean(reqEp) && validateJevEndpoint(reqEp) !== cur.endpoint;
+        if (epChanged && cur.envConfigured) {
+          throw Object.assign(
+            new Error("Cannot change endpoint via settings UI while an environment API key is active; set CUA_REPL_JEV_ENDPOINT instead."),
+            { statusCode: 400 }
+          );
+        }
+        if (epChanged && !reqKey) {
+          throw Object.assign(new Error("Re-enter the API key to use a different endpoint."), { statusCode: 400 });
+        }
+        const status = saveJevConfig({
+          apiKey: body.apiKey,
+          model: body.model,
+          endpoint: body.endpoint,
+          minConfidence: body.minConfidence
+        });
+        sendJson(res, 200, { ok: true, ...status });
+        return;
+      }
+      if (pathname === "/api/jev/config" && req.method === "DELETE") {
+        const status = clearJevConfig();
+        sendJson(res, 200, { ok: true, ...status });
+        return;
+      }
+      if (pathname === "/api/jev/test" && req.method === "POST") {
+        const body = await readJsonBody(req);
+        const cur = getJevStatus();
+        const reqEp = typeof body.endpoint === "string" ? body.endpoint.trim() : "";
+        const reqKey = typeof body.apiKey === "string" ? body.apiKey.trim() : "";
+        if (reqEp && validateJevEndpoint(reqEp) !== cur.endpoint && !reqKey) {
+          throw Object.assign(new Error("Re-enter the API key to test a different endpoint."), { statusCode: 400 });
+        }
+        const result = await testJevConnection({
+          apiKey: body.apiKey,
+          model: body.model,
+          endpoint: body.endpoint
+        });
+        sendJson(res, 200, result);
+        return;
+      }
+      sendJson(res, 405, { ok: false, error: "Method not allowed" });
+    } catch (err) {
+      sendJson(res, err?.statusCode || 400, { ok: false, error: err?.message || String(err) });
+    }
+    return;
+  }
+
+  res.writeHead(426, { "Content-Type": "text/plain" });
+  res.end("Upgrade Required (Computer Use REPL Extension Bridge)");
+}
+
+export function getSettingsPageUrl() {
+  if (!_listeningPort) {
+    return {
+      ok: false,
+      listening: false,
+      error: _lastBindError || "Local settings server is not listening (CUA_REPL_EXT_PORT=0 or port in use).",
+      configFile: JEV_CONFIG_PATH
+    };
+  }
+  const token = issueSettingsToken();
+  return {
+    ok: true,
+    listening: true,
+    url: `http://127.0.0.1:${_listeningPort}/settings?token=${token}`,
+    expiresInSeconds: Math.round(SETTINGS_TOKEN_TTL_MS / 1000),
+    configFile: JEV_CONFIG_PATH
+  };
+}
 
 function resolveConfiguredPort() {
   const raw = process.env.CUA_REPL_EXT_PORT ?? process.env.AGY_CUA_EXT_PORT;
@@ -343,9 +707,12 @@ export function startExtensionBridge() {
   _token = ensureExtensionToken();
   _lastBindError = "";
 
-  const srv = http.createServer((_req, res) => {
-    res.writeHead(426, { "Content-Type": "text/plain" });
-    res.end("Upgrade Required (Computer Use REPL Extension Bridge)");
+  const srv = http.createServer((req, res) => {
+    void handleBridgeHttpRequest(req, res).catch((err) => {
+      try {
+        sendJson(res, 500, { ok: false, error: err?.message || "Internal error" });
+      } catch {}
+    });
   });
 
   srv.on("upgrade", (req, socket) => {

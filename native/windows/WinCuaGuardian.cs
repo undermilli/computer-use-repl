@@ -549,7 +549,7 @@ namespace WinCuaGuardian
             _banner = new BannerOverlay();
             _cursor = new CursorOverlay();
 
-            _idleTimer = new System.Windows.Forms.Timer { Interval = 180000 };
+            _idleTimer = new System.Windows.Forms.Timer { Interval = 60000 };
             _idleTimer.Tick += delegate { DeactivateSession(); };
 
             _cancelHideTimer = new System.Windows.Forms.Timer { Interval = 650 };
@@ -697,6 +697,7 @@ namespace WinCuaGuardian
             switch (cmd)
             {
                 case "ping":
+                    if (_isActive) ResetIdleTimer();
                     return new Dictionary<string, object>
                     {
                         { "ok", true },

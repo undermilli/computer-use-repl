@@ -1629,8 +1629,11 @@ func resizeIfNeeded(_ image: CGImage, maxDimension: Int) -> CGImage {
     return ctx.makeImage() ?? image
 }
 
-func encodePNG(_ cgImage: CGImage) -> Data? {
+func encodeImage(_ cgImage: CGImage, isJpeg: Bool, quality: Double) -> Data? {
     let rep = NSBitmapImageRep(cgImage: cgImage)
+    if isJpeg {
+        return rep.representation(using: .jpeg, properties: [.compressionFactor: NSNumber(value: quality)])
+    }
     return rep.representation(using: .png, properties: [:])
 }
 
@@ -1643,6 +1646,11 @@ func cmdScreenshot(_ req: [String: Any]) {
     let windowId = req["windowId"] as? Int
     let displayIndex = (req["displayIndex"] as? Int) ?? 0
     let maxDimension = (req["maxDimension"] as? Int) ?? 1600
+    let formatStr = ((req["format"] as? String) ?? "png").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    let isJpeg = (formatStr == "jpeg" || formatStr == "jpg")
+    let rawQuality = (req["quality"] as? Double) ?? 0.75
+    let normalizedQuality = (rawQuality.isFinite && rawQuality > 1.0) ? (rawQuality / 100.0) : rawQuality
+    let quality = min(1.0, max(0.1, normalizedQuality.isFinite ? normalizedQuality : 0.75))
     let outputPath = req["outputPath"] as? String
     let includeBase64 = (req["includeBase64"] as? Bool) ?? true
     let cropDict = req["crop"] as? [String: Double]
@@ -1741,19 +1749,17 @@ func cmdScreenshot(_ req: [String: Any]) {
        cw > 1 && ch > 1 {
         let sx = Double(img.width) / max(1.0, Double(logicalBounds.width))
         let sy = Double(img.height) / max(1.0, Double(logicalBounds.height))
-        let pixelRect = CGRect(
-            x: max(0, cx * sx),
-            y: max(0, cy * sy),
-            width: min(Double(img.width), cw * sx),
-            height: min(Double(img.height), ch * sy)
-        )
-        if let cropped = img.cropping(to: pixelRect) {
+        let imgBounds = CGRect(x: 0, y: 0, width: img.width, height: img.height)
+        let pixelRect = CGRect(x: cx * sx, y: cy * sy, width: cw * sx, height: ch * sy)
+            .integral
+            .intersection(imgBounds)
+        if !pixelRect.isEmpty, let cropped = img.cropping(to: pixelRect) {
             img = cropped
             logicalBounds = CGRect(
-                x: logicalBounds.origin.x + cx,
-                y: logicalBounds.origin.y + cy,
-                width: cw,
-                height: ch
+                x: logicalBounds.origin.x + Double(pixelRect.origin.x) / sx,
+                y: logicalBounds.origin.y + Double(pixelRect.origin.y) / sy,
+                width: Double(pixelRect.width) / sx,
+                height: Double(pixelRect.height) / sy
             )
         }
     }
@@ -1764,17 +1770,18 @@ func cmdScreenshot(_ req: [String: Any]) {
         img = drawAnnotations(on: img, logicalBounds: logicalBounds, annotations: annotations)
     }
 
-    guard let pngData = encodePNG(img) else {
-        emitError("Failed to encode PNG.", code: "ERR_SCREENSHOT")
+    guard let imgData = encodeImage(img, isJpeg: isJpeg, quality: quality) else {
+        emitError("Failed to encode \(isJpeg ? "JPEG" : "PNG").", code: "ERR_SCREENSHOT")
     }
+    let mimeType = isJpeg ? "image/jpeg" : "image/png"
 
     if let out = outputPath, !out.isEmpty {
         let url = URL(fileURLWithPath: out)
         try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         do {
-            try pngData.write(to: url)
+            try imgData.write(to: url)
         } catch {
-            emitError("Failed to write PNG to \(out): \(error.localizedDescription)", code: "ERR_IO")
+            emitError("Failed to write image to \(out): \(error.localizedDescription)", code: "ERR_IO")
         }
     }
 
@@ -1785,16 +1792,17 @@ func cmdScreenshot(_ req: [String: Any]) {
         "windowTitle": resolvedTitle,
         "imageWidth": img.width,
         "imageHeight": img.height,
+        "mimeType": mimeType,
         "logicalBounds": [
             "x": Double(logicalBounds.origin.x),
             "y": Double(logicalBounds.origin.y),
             "width": Double(logicalBounds.width),
             "height": Double(logicalBounds.height)
         ],
-        "bytes": pngData.count
+        "bytes": imgData.count
     ]
     if let out = outputPath { result["outputPath"] = out }
-    if includeBase64 { result["base64"] = pngData.base64EncodedString() }
+    if includeBase64 { result["base64"] = imgData.base64EncodedString() }
     emitJSON(result)
 }
 
