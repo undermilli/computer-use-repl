@@ -23051,6 +23051,7 @@ Use the \`cua\` browser surface when coordinating native ${OS_LABEL} apps and br
 - \`await tab.eval(jsExprOrFn, ...args)\` (alias \`tab.evaluate\`) \u2014 Evaluate a JS expression string or pass a JS function directly (\`await tab.eval((q) => ..., "hello")\`, avoids string/regex double-escaping bugs!).
 - \`await tab.getText()\` \u2014 Extract visible page text.
 - \`await tab.screenshot({ emit: true, fullPage: false, allowTabPeek: true, format: "png"|"jpeg"|"webp" })\` \u2014 Capture page surface in background (\`fromSurface: true\`). If Chromium stalls compositor frames on an inactive tab (common on Windows), \`allowTabPeek: true\` briefly activates the tab inside its window **without raising/focusing the OS window** and immediately restores the previous active tab. When \`emit: false\`, also returns \`base64\`, \`mimeType\`, and \`bytes\`.
+- \`await tab.locateVisual(queryOrMap, { minConfidence: 0.55, quality: 75 })\` / \`await tab.clickVisual(query, { button, count, modifiers, minConfidence: 0.55 })\` / \`await tab.waitForVisual(condition, { timeoutMs: 15000, intervalMs: 800, minConfidence: 0.7 })\` \u2014 *(Optional, active when Jev is configured)* Fast (~350ms) visual element grounding & zero-focus CDP click directly on canvas/remote-desktop/video/complex web tabs (e.g., Chrome Remote Desktop) without multi-turn \`tab.screenshot()\` + \`read_file\` round-trips. \`clickVisual\` refuses to click when confidence < threshold so you can fall back to \`tab.screenshot()\`.
 - \`await tab.close()\` \u2014 Close the tab in the background.
 - \`await tab.focus()\` \u2014 Activate the tab (blocked when \`allowForeground: false\`).
 `.trim();
@@ -23937,7 +23938,7 @@ async function checkVisualCondition({
 }
 
 // extension-bridge.mjs
-var BRIDGE_VERSION = "1.2.0";
+var BRIDGE_VERSION = "1.2.1";
 var WS_MAGIC = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 var MAX_FRAME_BYTES = 32 * 1024 * 1024;
 var DEFAULT_PORT = 19222;
@@ -27040,6 +27041,186 @@ var TabHandle = class {
     const app = await this._getBrowserApp();
     return app.screenshot({ windowId: this.windowId || void 0, emit });
   }
+  async _getViewportBounds() {
+    let vp = null;
+    try {
+      vp = await this.eval(() => ({ width: window.innerWidth, height: window.innerHeight }));
+    } catch {
+    }
+    if (vp && Number(vp.width) > 0 && Number(vp.height) > 0) {
+      return { x: 0, y: 0, width: Number(vp.width), height: Number(vp.height) };
+    }
+    if (this._hasCdp()) {
+      try {
+        const metrics = await this._cdp("Page.getLayoutMetrics", {}, 4e3);
+        const box = metrics?.cssVisualViewport || metrics?.cssLayoutViewport || metrics?.visualViewport || metrics?.layoutViewport;
+        const w = Number(box?.clientWidth || box?.width);
+        const h = Number(box?.clientHeight || box?.height);
+        if (w > 0 && h > 0) return { x: 0, y: 0, width: w, height: h };
+      } catch {
+      }
+    }
+    throw new Error("Could not determine browser tab viewport dimensions for visual grounding.");
+  }
+  async locateVisual(queryOrMap, opts = {}) {
+    this._runtime._checkCancel();
+    if (!this._hasCdp()) {
+      throw new Error(extensionInstallHint("tab.locateVisual()"));
+    }
+    const t0 = Date.now();
+    const [logicalBounds, shot] = await Promise.all([
+      this._getViewportBounds(),
+      this.screenshot({
+        emit: false,
+        fullPage: false,
+        format: "jpeg",
+        quality: opts.quality ?? 75,
+        allowTabPeek: opts.allowTabPeek !== false,
+        timeoutMs: opts.captureTimeoutMs
+      })
+    ]);
+    if (!shot?.base64) {
+      throw new Error("Tab screenshot capture failed before tab.locateVisual().");
+    }
+    this._runtime._checkCancel();
+    const imageBuffer = Buffer.from(shot.base64, "base64");
+    let res;
+    try {
+      res = await locateVisualElements({
+        imageBuffer,
+        mimeType: shot.mimeType || "image/jpeg",
+        logicalBounds,
+        appName: `${this.browser} tab (${this.title || this.url || "web"})`,
+        queries: queryOrMap,
+        minConfidence: opts.minConfidence,
+        model: opts.model,
+        timeoutMs: opts.timeoutMs
+      });
+    } finally {
+      this._runtime._checkCancel();
+    }
+    return {
+      ...res,
+      viewport: { width: logicalBounds.width, height: logicalBounds.height },
+      totalMs: Date.now() - t0
+    };
+  }
+  async clickVisual(query, opts = {}) {
+    this._runtime._checkCancel();
+    if (typeof query !== "string" || !query.trim()) {
+      throw new Error("tab.clickVisual(query, opts) requires a non-empty string description.");
+    }
+    const loc = await this.locateVisual(query, opts);
+    if (!loc.matched || !loc.center) {
+      return {
+        ok: false,
+        lowConfidence: true,
+        query: loc.query,
+        confidence: loc.confidence,
+        threshold: loc.threshold,
+        box: loc.box,
+        frame: loc.frame,
+        center: loc.center,
+        model: loc.model,
+        elapsedMs: loc.elapsedMs,
+        totalMs: loc.totalMs,
+        hint: "Confidence below threshold; inspect via tab.screenshot() instead of blind clicking."
+      };
+    }
+    const clickResult = await this.click(
+      { x: loc.center.x, y: loc.center.y },
+      {
+        button: opts.button,
+        count: opts.count,
+        modifiers: opts.modifiers
+      }
+    );
+    return {
+      ok: Boolean(clickResult?.ok),
+      clicked: loc.center,
+      confidence: loc.confidence,
+      threshold: loc.threshold,
+      frame: loc.frame,
+      model: loc.model,
+      locateMs: loc.elapsedMs,
+      totalMs: loc.totalMs,
+      clickResult
+    };
+  }
+  async waitForVisual(condition, opts = {}) {
+    this._runtime._checkCancel();
+    if (!this._hasCdp()) {
+      throw new Error(extensionInstallHint("tab.waitForVisual()"));
+    }
+    const timeoutMs = Math.max(1e3, Number(opts.timeoutMs) || 15e3);
+    const intervalMs = Math.max(200, Number(opts.intervalMs) || 800);
+    const deadline = Date.now() + timeoutMs;
+    const t0 = Date.now();
+    let attempts = 0;
+    let last = null;
+    let lastError = null;
+    while (true) {
+      this._runtime._checkCancel();
+      attempts += 1;
+      last = null;
+      const shot = await this.screenshot({
+        emit: false,
+        fullPage: false,
+        format: "jpeg",
+        quality: opts.quality ?? 70,
+        allowTabPeek: opts.allowTabPeek !== false,
+        timeoutMs: opts.captureTimeoutMs
+      });
+      if (!shot?.base64) {
+        throw new Error("Tab screenshot capture failed during tab.waitForVisual().");
+      }
+      this._runtime._checkCancel();
+      const remainingMs = Math.max(2e3, deadline - Date.now());
+      try {
+        last = await checkVisualCondition({
+          imageBuffer: Buffer.from(shot.base64, "base64"),
+          mimeType: shot.mimeType || "image/jpeg",
+          appName: `${this.browser} tab (${this.title || this.url || "web"})`,
+          condition,
+          minConfidence: opts.minConfidence ?? 0.7,
+          model: opts.model,
+          timeoutMs: Math.min(opts.callTimeoutMs || 15e3, remainingMs)
+        });
+        lastError = null;
+      } catch (err) {
+        this._runtime._checkCancel();
+        const retryable = err?.code === "ERR_JEV_TIMEOUT" || err?.status === 429 || typeof err?.status === "number" && err.status >= 500 && err.status < 600;
+        if (!retryable) throw err;
+        lastError = err?.message || String(err);
+      }
+      this._runtime._checkCancel();
+      if (last?.satisfied) {
+        return {
+          ok: true,
+          satisfied: true,
+          attempts,
+          confidence: last.confidence,
+          choice: last.choice,
+          model: last.model,
+          elapsedMs: Date.now() - t0
+        };
+      }
+      if (Date.now() >= deadline) {
+        return {
+          ok: false,
+          satisfied: false,
+          timedOut: true,
+          attempts,
+          confidence: last?.confidence ?? 0,
+          choice: last?.choice ?? "no",
+          model: last?.model ?? null,
+          ...lastError ? { lastError } : {},
+          elapsedMs: Date.now() - t0
+        };
+      }
+      await this._runtime.sleep(Math.min(intervalMs, Math.max(50, deadline - Date.now())));
+    }
+  }
   async close() {
     this._runtime._checkCancel();
     if (this.backend === "extension" && this._extClient) {
@@ -29421,7 +29602,7 @@ Use \`nodeRepl.write(value)\` to emit extra text and \`await nodeRepl.emitImage(
 If context was compacted mid-task, call \`await cua.rewriteDocumentation()\`.
 For required manual user steps (login, 2FA, CAPTCHA, payment), call \`await cua.requestTakeover(reason)\` and wait for the user.`;
 var server = new Server(
-  { name: "computer-use-repl", version: "1.2.0" },
+  { name: "computer-use-repl", version: "1.2.1" },
   { capabilities: { tools: {} } }
 );
 startExtensionBridge();
