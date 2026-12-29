@@ -462,6 +462,174 @@ func cmdState(_ req: [String: Any]) {
     ])
 }
 
+func cmdDialogState(_ req: [String: Any]) {
+    guard AXIsProcessTrusted() else {
+        emitError("macOS Accessibility permission is not granted for the host process.", code: "ERR_NO_AX_PERMISSION")
+    }
+    guard let pidInt = req["pid"] as? Int else {
+        emitError("Missing required parameter: pid", code: "ERR_INVALID_ARGS")
+    }
+    let pid = pid_t(pidInt)
+    let appEl = AXUIElementCreateApplication(pid)
+    enableElectronAccessibility(appEl, pid: pid, allowEnhancedFallback: false)
+
+    let startNs = DispatchTime.now().uptimeNanoseconds
+    let budgetNs: UInt64 = 450 * 1_000_000
+
+    var winsRef: CFTypeRef?
+    let wErr = AXUIElementCopyAttributeValue(appEl, kAXWindowsAttribute as CFString, &winsRef)
+    if wErr != .success && wErr != .noValue {
+        emitError("Failed to query AXWindows for dialog-state (axError=\(wErr.rawValue))", code: "ERR_AX_QUERY")
+    }
+    let windows = (winsRef as? [AXUIElement]) ?? []
+    var roots: [(element: AXUIElement, kind: String, windowIndex: Int, path: [Int], title: String, frame: [String: Double]?, requireFilePanelCheck: Bool)] = []
+
+    func alreadyHasRoot(_ el: AXUIElement) -> Bool {
+        return roots.contains { CFEqual($0.element, el) }
+    }
+
+    for (wIdx, win) in windows.enumerated() {
+        let sheets = collectWindowSheets(win, windowIndex: wIdx)
+        for s in sheets {
+            if !alreadyHasRoot(s.element) {
+                roots.append((element: s.element, kind: "sheet", windowIndex: wIdx, path: s.path, title: s.title, frame: s.frame, requireFilePanelCheck: false))
+            }
+        }
+        let role = axStringAttr(win, kAXRoleAttribute) ?? ""
+        let subrole = axStringAttr(win, kAXSubroleAttribute) ?? ""
+        let title = axStringAttr(win, kAXTitleAttribute) ?? ""
+        let isModal = axBoolAttr(win, kAXModalAttribute) ?? false
+        let hasMinimizeBtn = axCopyAttr(win, kAXMinimizeButtonAttribute) != nil
+        let hasFullScreenBtn = axCopyAttr(win, "AXFullScreenButton") != nil
+        let isRegularDocWindow = hasMinimizeBtn || hasFullScreenBtn
+        if (role == "AXSheet" || isModal) && !alreadyHasRoot(win) {
+            roots.append((element: win, kind: role == "AXSheet" ? "sheet" : "dialog", windowIndex: wIdx, path: [wIdx], title: title, frame: axFrame(win), requireFilePanelCheck: false))
+        } else if subrole == "AXDialog" && !isRegularDocWindow && !alreadyHasRoot(win) {
+            // Non-modal AXDialog without window controls: only report if inspection confirms it is a file panel
+            roots.append((element: win, kind: "dialog", windowIndex: wIdx, path: [wIdx], title: title, frame: axFrame(win), requireFilePanelCheck: true))
+        }
+    }
+
+    let skipDescendRoles: Set<String> = ["AXOutline", "AXTable", "AXBrowser", "AXList"]
+    var dialogsOut: [[String: Any]] = []
+
+    for root in roots {
+        var buttons: [[String: Any]] = []
+        var textFields: [[String: Any]] = []
+        var texts: [String] = []
+        var visited = 0
+        var truncated = false
+        let defaultBtnRef = axCopyAttr(root.element, kAXDefaultButtonAttribute)
+
+        // Breadth-first search so dialog buttons and filename fields are always collected before deep subtrees
+        var queue: [(el: AXUIElement, path: [Int], depth: Int)] = [(root.element, root.path, 0)]
+        var head = 0
+        while head < queue.count {
+            if visited >= 260 || (DispatchTime.now().uptimeNanoseconds - startNs) >= budgetNs {
+                truncated = true
+                break
+            }
+            let cur = queue[head]
+            head += 1
+            visited += 1
+
+            let batch = axCopyMultiAttrs(cur.el, snapshotBatchAttrs)
+            let role = extractString(batch?[kAXRoleAttribute]) ?? axStringAttr(cur.el, kAXRoleAttribute) ?? ""
+            let title = extractString(batch?[kAXTitleAttribute])
+            let desc = extractString(batch?[kAXDescriptionAttribute])
+            let val = extractString(batch?[kAXValueAttribute])
+            let placeholder = extractString(batch?[kAXPlaceholderValueAttribute])
+            let identifier = extractString(batch?[kAXIdentifierAttribute])
+            let enabled = extractBool(batch?[kAXEnabledAttribute]) ?? true
+            let frame = extractFrame(batch?[kAXPositionAttribute], batch?[kAXSizeAttribute])
+
+            if role == "AXButton" {
+                let isDef: Bool = {
+                    if let d = defaultBtnRef, CFEqual(d, cur.el) { return true }
+                    return false
+                }()
+                var b: [String: Any] = [
+                    "title": title ?? desc ?? "",
+                    "enabled": enabled,
+                    "isDefault": isDef,
+                    "path": cur.path
+                ]
+                if let desc = desc { b["description"] = desc }
+                if let identifier = identifier { b["identifier"] = identifier }
+                if let frame = frame { b["frame"] = frame }
+                buttons.append(b)
+            } else if role == "AXTextField" || role == "AXComboBox" || role == "AXSearchField" {
+                var tf: [String: Any] = [
+                    "role": role,
+                    "title": title ?? desc ?? "",
+                    "value": val ?? "",
+                    "enabled": enabled,
+                    "path": cur.path
+                ]
+                if let desc = desc { tf["description"] = desc }
+                if let placeholder = placeholder { tf["placeholder"] = placeholder }
+                if let identifier = identifier { tf["identifier"] = identifier }
+                if let frame = frame { tf["frame"] = frame }
+                textFields.append(tf)
+            } else if role == "AXStaticText" && texts.count < 6 {
+                let t = (val ?? title ?? desc ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                if !t.isEmpty && t.count <= 160 && !texts.contains(t) {
+                    texts.append(t)
+                }
+            }
+
+            if cur.depth >= 8 || skipDescendRoles.contains(role) { continue }
+            let children = axChildren(cur.el)
+            for (i, ch) in children.enumerated() {
+                queue.append((ch, cur.path + [i], cur.depth + 1))
+            }
+        }
+
+        let hasCancelBtn = buttons.contains { b in
+            let lbl = ((b["title"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            return lbl == "cancel" || lbl == "취소"
+        }
+        let hasFileActionBtn = buttons.contains { b in
+            let lbl = ((b["title"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            return lbl == "save" || lbl == "open" || lbl == "저장" || lbl == "열기" || lbl == "choose" || lbl == "선택"
+        }
+        let hasNonSearchField = textFields.contains { tf in
+            let r = (tf["role"] as? String) ?? ""
+            let hay = "\((tf["title"] as? String) ?? "") \((tf["description"] as? String) ?? "") \((tf["placeholder"] as? String) ?? "")".lowercased()
+            return r != "AXSearchField" && !hay.contains("search") && !hay.contains("검색")
+        }
+        let looksFilePanel = hasCancelBtn && (hasFileActionBtn || hasNonSearchField)
+        if root.requireFilePanelCheck && !looksFilePanel {
+            continue
+        }
+        let resolvedKind = looksFilePanel ? "file_dialog" : root.kind
+
+        let dObj: [String: Any] = [
+            "kind": resolvedKind,
+            "pid": pidInt,
+            "windowIndex": root.windowIndex,
+            "title": root.title,
+            "path": root.path,
+            "frame": jsonOrNull(root.frame),
+            "truncated": truncated,
+            "texts": texts,
+            "buttons": buttons,
+            "textFields": textFields
+        ]
+        dialogsOut.append(dObj)
+    }
+
+    let elapsedMs = Int((DispatchTime.now().uptimeNanoseconds - startNs) / 1_000_000)
+    emitJSON([
+        "ok": true,
+        "pid": pidInt,
+        "open": !dialogsOut.isEmpty,
+        "count": dialogsOut.count,
+        "elapsedMs": elapsedMs,
+        "dialogs": dialogsOut
+    ])
+}
+
 func cmdSnapshot(_ req: [String: Any]) {
     guard AXIsProcessTrusted() else {
         emitError("macOS Accessibility permission is not granted for the host process.", code: "ERR_NO_AX_PERMISSION")
@@ -2027,7 +2195,7 @@ sigtermSource.resume()
 
 let args = CommandLine.arguments
 guard args.count >= 2 else {
-    emitError("Usage: MacCuaHelper <permissions|state|snapshot|ax-action|menu|window-op|input|screenshot|ocr|app-op|clipboard>", code: "ERR_USAGE")
+    emitError("Usage: MacCuaHelper <permissions|state|snapshot|dialog-state|ax-action|menu|window-op|input|screenshot|ocr|app-op|clipboard>", code: "ERR_USAGE")
 }
 
 let subcmd = args[1]
@@ -2037,6 +2205,7 @@ switch subcmd {
 case "permissions": cmdPermissions(payload)
 case "state": cmdState(payload)
 case "snapshot": cmdSnapshot(payload)
+case "dialog-state": cmdDialogState(payload)
 case "ax-action": cmdAxAction(payload)
 case "menu": cmdMenu(payload)
 case "window-op": cmdWindowOp(payload)

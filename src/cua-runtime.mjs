@@ -205,7 +205,149 @@ function formatSnapshotSummary(snap, maxLines = 80) {
   if ((snap.elements || []).length > maxLines) {
     elLines.push(`  ... (${snap.elements.length - maxLines} more elements in app.elements; use app.find(...) to filter)`);
   }
-  return [header, "Windows:", ...(winLines.length ? winLines : ["  (none)"]), `Elements (${snap.elementCount}${snap.truncated ? ", truncated" : ""}):`, ...elLines].join("\n");
+  const sheetWins = (snap.windows || []).filter((w) => w.hasSheet);
+  const sheetAlert = sheetWins.length
+    ? [`[!] Native modal sheet/dialog open on ${sheetWins.length} window(s) — call await app.handleFileDialog({ action: "save" | "open" | "cancel", filename?, folder? }) or await app.snapshot({ sheetOnly: true }).`]
+    : [];
+  return [...sheetAlert, header, "Windows:", ...(winLines.length ? winLines : ["  (none)"]), `Elements (${snap.elementCount}${snap.truncated ? ", truncated" : ""}):`, ...elLines].join("\n");
+}
+
+function cleanDialogLabel(raw) {
+  return String(raw || "")
+    .replace(/\s*\(&?[A-Za-z]\)\s*$/g, "")
+    .replace(/&/g, "")
+    .trim();
+}
+
+function pickFilenameField(textFields = [], dialog = null) {
+  const list = Array.isArray(textFields) ? textFields : [];
+  const isSearch = (tf) => {
+    if (tf.role === "AXSearchField") return true;
+    const hay = `${tf.title || ""} ${tf.description || ""} ${tf.placeholder || ""} ${tf.identifier || ""}`.toLowerCase();
+    return /\bsearch\b|검색|tag|태그/.test(hay);
+  };
+  const nonSearch = list.filter((tf) => tf.enabled !== false && !isSearch(tf));
+  const named = nonSearch.find((tf) => {
+    const hay = `${tf.title || ""} ${tf.description || ""} ${tf.placeholder || ""} ${tf.identifier || ""}`.toLowerCase();
+    return /save|저장|file\s*name|파일\s*이름|별도\s*저장|\b1148\b|\b1001\b/.test(hay);
+  });
+  if (named) return named;
+  // On macOS Save sheets, the filename AXTextField often has an empty title/identifier while staticTexts contain "별도 저장:" / "Save As:"
+  const textsHay = (dialog?.texts || []).join(" ").toLowerCase();
+  const looksSaveSheet = /별도\s*저장|save\s*as|다른\s*이름|export\s*as|내보내기/.test(textsHay);
+  if (looksSaveSheet && nonSearch.length > 0) {
+    return nonSearch[0];
+  }
+  return null;
+}
+
+function pickDialogButton(buttons = [], action = "save", dialog = null) {
+  const list = Array.isArray(buttons) ? buttons : [];
+  const enabled = list.filter((b) => b.enabled !== false && String(b.identifier || "").toLowerCase() !== "dropdown");
+  const pool = enabled.length ? enabled : list.filter((b) => String(b.identifier || "").toLowerCase() !== "dropdown");
+  const labelOf = (b) => cleanDialogLabel(b.title || b.description || "");
+  const isWinStdFileDialog = dialog?.className === "#32770" && dialog?.kind === "file_dialog";
+
+  if (utilTypes.isRegExp(action)) {
+    return pool.find((b) => {
+      action.lastIndex = 0;
+      return action.test(labelOf(b));
+    }) || null;
+  }
+  const act = String(action || "save").trim().toLowerCase();
+  const tryPatterns = (patterns, allowDefault = false) => {
+    for (const re of patterns) {
+      const hit = pool.find((b) => re.test(labelOf(b)));
+      if (hit) return hit;
+    }
+    if (allowDefault) {
+      return pool.find((b) => b.isDefault) || null;
+    }
+    return null;
+  };
+
+  if (act === "save") {
+    if (isWinStdFileDialog) {
+      const byId = pool.find((b) => String(b.identifier || "") === "1");
+      if (byId) return byId;
+    }
+    return tryPatterns([/^(저장|save|save as|확인|ok)$/i, /저장|save/i], true);
+  }
+  if (act === "open") {
+    if (isWinStdFileDialog) {
+      const byId = pool.find((b) => String(b.identifier || "") === "1");
+      if (byId) return byId;
+    }
+    return tryPatterns([/^(열기|open|선택|choose|확인|ok)$/i, /열기|open|선택|choose/i], true);
+  }
+  if (act === "cancel") {
+    if (isWinStdFileDialog) {
+      const byId = pool.find((b) => String(b.identifier || "") === "2");
+      if (byId) return byId;
+    }
+    // Never match "No"/"아니요" for general cancel (could discard unsaved changes); only allow it on overwrite prompts
+    const patterns = [/^(취소|cancel)$/i, /^(닫기|close)$/i, /취소|cancel/i];
+    if (dialog && dialogLooksOverwritePrompt(dialog)) {
+      patterns.push(/^(아니요|no)$/i);
+    }
+    return tryPatterns(patterns, false);
+  }
+  if (act === "replace" || act === "overwrite") {
+    return tryPatterns([/^(대치|바꾸기|덮어쓰기|replace|overwrite|예|yes|확인|ok)$/i, /대치|바꾸기|덮어쓰기|replace|overwrite/i], false);
+  }
+  if (act === "confirm" || act === "ok") {
+    return tryPatterns([/^(확인|ok|예|yes|저장|save|열기|open|대치|바꾸기|replace)$/i], true);
+  }
+  return (
+    pool.find((b) => labelOf(b).toLowerCase() === act) ||
+    pool.find((b) => labelOf(b).toLowerCase().includes(act)) ||
+    null
+  );
+}
+
+function dialogLooksOverwritePrompt(dialog) {
+  if (!dialog) return false;
+  const textHay = [...(dialog.texts || []), dialog.title || ""].join(" ");
+  const hasExistsPhrase = /이미\s*존재|이미\s*있|바꾸시겠|덮어쓰시겠|대치하시겠|already\s*exists|want\s*to\s*replace/i.test(textHay);
+  if (!hasExistsPhrase) return false;
+  const hasConfirmBtn = (dialog.buttons || []).some((b) =>
+    /^(대치|바꾸기|덮어쓰기|replace|overwrite|예|yes)$/i.test(cleanDialogLabel(b.title || b.description || ""))
+  );
+  return hasConfirmBtn;
+}
+
+function filenameMatchesApplied(actualRaw, expectedRaw) {
+  const actual = String(actualRaw || "").trim();
+  const expected = String(expectedRaw || "").trim();
+  if (!actual || !expected) return false;
+  if (actual === expected) return true;
+  // macOS Save sheets often hide or auto-append file extensions
+  const expNoExt = expected.replace(/\.[^./\\]+$/, "");
+  const actNoExt = actual.replace(/\.[^./\\]+$/, "");
+  if (expNoExt && actual === expNoExt) return true;
+  if (actNoExt && actNoExt === expected) return true;
+  if (actual.endsWith(`\\${expected}`) || actual.endsWith(`/${expected}`)) return true;
+  return false;
+}
+
+export function summarizeNativeDialog(dialogState) {
+  if (!dialogState?.open || !Array.isArray(dialogState.dialogs) || dialogState.dialogs.length === 0) {
+    return null;
+  }
+  const d = dialogState.dialogs[0];
+  const fnField = pickFilenameField(d.textFields || [], d);
+  return {
+    open: true,
+    count: dialogState.count || dialogState.dialogs.length,
+    kind: d.kind || "dialog",
+    title: d.title || "",
+    texts: (d.texts || []).slice(0, 4),
+    buttons: (d.buttons || []).map((b) => cleanDialogLabel(b.title || b.description || "")).filter(Boolean),
+    ...(fnField?.value ? { filename: fnField.value } : {}),
+    ...(d.truncated ? { truncated: true } : {}),
+    overwritePrompt: dialogLooksOverwritePrompt(d),
+    hint: "OS native dialog/sheet is open. Call await app.handleFileDialog(...) or await tab.handleFileDialog(...) to handle and verify dismissal."
+  };
 }
 
 const ACTIONABLE_ANNOTATION_ROLES = new Set([
@@ -1083,15 +1225,422 @@ export class AppHandle {
       });
     }
     const res = await callHelper("menu", payload);
+    let nativeDialog = null;
+    if (res.ok && !payload.list) {
+      await this._runtime.sleep(250);
+      const ds = await this.getNativeDialog({ timeoutMs: 1500 }).catch(() => null);
+      nativeDialog = summarizeNativeDialog(ds);
+    }
     appendHistory({
       app: this.name,
       action: "menu",
       path: payload.path || "list",
       ...(payload.windowTitle ? { windowTitle: payload.windowTitle } : {}),
+      ...(nativeDialog ? { nativeDialogOpen: true } : {}),
       ok: res.ok
     });
     if (!res.ok) throw new Error(res.error || "Menu action failed");
-    return res;
+    return nativeDialog ? { ...res, nativeDialog } : res;
+  }
+
+  async getNativeDialog(opts = {}) {
+    this._assertAllowed();
+    this._runtime._checkCancel();
+    const timeoutMs = Math.max(800, Number(opts.timeoutMs) || 4000);
+    const res = await callHelper("dialog-state", { pid: this.pid }, timeoutMs);
+    if (!res?.ok) {
+      throw new Error(res?.error || `dialog-state failed for ${this.name}`);
+    }
+    const summary = summarizeNativeDialog(res);
+    return {
+      ...res,
+      ...(summary ? { summary } : {})
+    };
+  }
+
+  async handleFileDialog(opts = {}) {
+    this._assertAllowed();
+    this._runtime._checkCancel();
+    const action = opts.action ?? "save";
+    const actionStr = utilTypes.isRegExp(action) ? "" : String(action || "save").trim().toLowerCase();
+    const isCancelAction = actionStr === "cancel";
+    const allowsOverwrite = actionStr === "save" || actionStr === "replace" || actionStr === "overwrite" || actionStr === "confirm";
+    const filename = typeof opts.filename === "string" ? opts.filename.trim() : "";
+    const folder = typeof opts.folder === "string" ? opts.folder.trim() : "";
+    const confirmOverwrite = Boolean(opts.confirmOverwrite) && allowsOverwrite;
+    const timeoutMs = Math.max(1000, Number(opts.timeoutMs) || 3500);
+    const t0 = Date.now();
+
+    let state = await this.getNativeDialog();
+    if (!state.open || !state.dialogs?.length) {
+      return { ok: true, alreadyClosed: true, closed: true, elapsedMs: Date.now() - t0 };
+    }
+
+    const pickActiveDialog = (st) => {
+      const list = st?.dialogs || [];
+      return list.find((d) => dialogLooksOverwritePrompt(d)) || list[0] || null;
+    };
+
+    const dialogSignature = (d) => {
+      if (!d) return "";
+      const btns = (d.buttons || []).map((b) => cleanDialogLabel(b.title || b.description || "")).join("|");
+      return `${d.kind || ""}:${d.title || ""}:${d.windowId ?? ""}:${(d.texts || []).slice(0, 2).join("|")}:${btns}`;
+    };
+
+    const focusDialogHostWindow = async (targetDialog) => {
+      const targetPid = targetDialog?.pid || this.pid;
+      if (targetDialog?.windowId) {
+        await callHelper("window-op", { pid: targetPid, op: "focus", windowId: targetDialog.windowId }).catch(() => {});
+      } else if (typeof targetDialog?.windowIndex === "number") {
+        await callHelper("window-op", { pid: targetPid, op: "focus", windowIndex: targetDialog.windowIndex }).catch(() => {});
+      } else {
+        await callHelper("window-op", { pid: targetPid, op: "focus" }).catch(() => {});
+      }
+      await this._runtime.sleep(120);
+    };
+
+    const waitClosedOrChanged = async (targetCountThreshold, maxWaitMs, { ignoreOverwritePrompt = false } = {}) => {
+      const deadline = Date.now() + maxWaitMs;
+      let latest = null;
+      while (true) {
+        this._runtime._checkCancel();
+        latest = await this.getNativeDialog();
+        if (!latest.open) return { closed: true, latest };
+        const ow = (latest.dialogs || []).find((d) => dialogLooksOverwritePrompt(d));
+        if (ow && !ignoreOverwritePrompt) {
+          return { closed: false, overwritePrompt: true, latest };
+        }
+        if (latest.count < targetCountThreshold) {
+          return { closed: true, latest };
+        }
+        if (Date.now() >= deadline) return { closed: false, latest };
+        await this._runtime.sleep(220);
+      }
+    };
+
+    const initialCount = state.count || state.dialogs.length;
+    let dialog = pickActiveDialog(state);
+
+    // Guard: refuse filename/folder mutations if the open dialog is not a file dialog
+    if ((filename || folder) && dialog && dialog.kind !== "file_dialog" && !pickFilenameField(dialog.textFields || [], dialog)) {
+      return {
+        ok: false,
+        closed: false,
+        reason: "not-a-file-dialog",
+        dialog: summarizeNativeDialog(state),
+        elapsedMs: Date.now() - t0
+      };
+    }
+
+    // Step 1: Optional folder navigation (or macOS Open panel full path jump via Cmd+Shift+G)
+    const macOpenFullPath = !IS_WINDOWS && actionStr === "open" && filename && (folder || path.isAbsolute(filename))
+      ? (folder ? path.posix.join(folder, filename) : filename)
+      : "";
+    const navTargetPath = macOpenFullPath || folder;
+
+    if (navTargetPath) {
+      if (IS_WINDOWS) {
+        const tf = pickFilenameField(dialog.textFields || [], dialog);
+        if (!tf?.path) {
+          return {
+            ok: false,
+            closed: false,
+            reason: dialog.truncated ? "dialog-truncated" : "filename-field-not-found",
+            dialog: summarizeNativeDialog(state),
+            elapsedMs: Date.now() - t0
+          };
+        }
+        const combined = filename ? path.win32.join(folder, filename) : (folder.endsWith("\\") ? folder : `${folder}\\`);
+        const dlgPid = dialog.pid || this.pid;
+        await callHelper("ax-action", { pid: dlgPid, path: tf.path, action: "setValue", value: combined }).catch(() => {});
+        await this._runtime.sleep(180);
+        state = await this.getNativeDialog();
+        const checkDlg = pickActiveDialog(state);
+        const afterTf = checkDlg ? pickFilenameField(checkDlg.textFields || [], checkDlg) : null;
+        if (!afterTf || !filenameMatchesApplied(afterTf.value, combined)) {
+          return {
+            ok: false,
+            closed: false,
+            reason: "folder-not-applied",
+            dialog: summarizeNativeDialog(state),
+            elapsedMs: Date.now() - t0
+          };
+        }
+        dialog = checkDlg;
+        if (!filename) {
+          if (!this._runtime._mode.allowForeground) {
+            return {
+              ok: false,
+              closed: false,
+              foregroundBlocked: true,
+              reason: "Submitting folder navigation requires allowForeground=true.",
+              dialog: summarizeNativeDialog(state),
+              elapsedMs: Date.now() - t0
+            };
+          }
+          await this._runtime.withForeground(async () => {
+            await focusDialogHostWindow(dialog);
+            await this.press("enter", { foreground: true, activate: false, windowId: dialog.windowId });
+          });
+          await this._runtime.sleep(350);
+          state = await this.getNativeDialog();
+          if (state.open && state.dialogs?.length) dialog = pickActiveDialog(state);
+        }
+      } else {
+        if (!this._runtime._mode.allowForeground) {
+          return {
+            ok: false,
+            closed: false,
+            foregroundBlocked: true,
+            reason: "Navigating to a path in macOS file sheets requires allowForeground=true.",
+            dialog: summarizeNativeDialog(state),
+            elapsedMs: Date.now() - t0
+          };
+        }
+        await this._runtime.withForeground(async () => {
+          await focusDialogHostWindow(dialog);
+          await this.hotkey("cmd+shift+g", { foreground: true, activate: false });
+          await this._runtime.sleep(320);
+          await this.paste(navTargetPath, { foreground: true, activate: false });
+          await this._runtime.sleep(180);
+          await this.press("enter", { foreground: true, activate: false });
+          await this._runtime.sleep(450);
+        });
+        state = await this.getNativeDialog();
+        if (!state.open || !state.dialogs?.length) {
+          return { ok: true, closed: true, method: "folder-nav", elapsedMs: Date.now() - t0 };
+        }
+        dialog = pickActiveDialog(state);
+      }
+    }
+
+    // Step 2: Optional filename entry (skip on Windows if already combined with folder, or macOS Open full-path jump)
+    if (filename && !(IS_WINDOWS && folder) && !macOpenFullPath) {
+      if (!IS_WINDOWS && actionStr === "open") {
+        return {
+          ok: false,
+          closed: false,
+          reason: "filename-requires-folder-on-macos-open",
+          dialog: summarizeNativeDialog(state),
+          elapsedMs: Date.now() - t0,
+          hint: "On macOS Open panels, pass both { folder, filename } or an absolute path in filename so Cmd+Shift+G can select the exact file."
+        };
+      }
+      const tf = pickFilenameField(dialog.textFields || [], dialog);
+      if (!tf?.path) {
+        return {
+          ok: false,
+          closed: false,
+          reason: dialog.truncated ? "dialog-truncated" : "filename-field-not-found",
+          dialog: summarizeNativeDialog(state),
+          elapsedMs: Date.now() - t0
+        };
+      }
+      const dlgPid = dialog.pid || this.pid;
+      await callHelper("ax-action", { pid: dlgPid, path: tf.path, action: "setValue", value: filename }).catch(() => {});
+      await this._runtime.sleep(160);
+      let check = await this.getNativeDialog();
+      let afterDlg = pickActiveDialog(check);
+      let afterTf = afterDlg ? pickFilenameField(afterDlg.textFields || [], afterDlg) : null;
+      let applied = Boolean(afterTf && filenameMatchesApplied(afterTf.value, filename));
+
+      if (!applied && afterTf?.frame && this._runtime._mode.allowForeground) {
+        const cx = Math.round((afterTf.frame.x + afterTf.frame.width / 2) * 10) / 10;
+        const cy = Math.round((afterTf.frame.y + afterTf.frame.height / 2) * 10) / 10;
+        await this._runtime.withForeground(async () => {
+          await focusDialogHostWindow(afterDlg);
+          // Re-verify dialog is still open after raising the window before sending Cmd+A/Paste
+          const stillOpen = await this.getNativeDialog();
+          if (!stillOpen.open) return;
+          await this.click({ x: cx, y: cy }, { foreground: true, activate: false, ax: false, windowId: afterDlg.windowId });
+          await this._runtime.sleep(120);
+          await this.hotkey(IS_WINDOWS ? "ctrl+a" : "cmd+a", { foreground: true, activate: false, windowId: afterDlg.windowId });
+          await this._runtime.sleep(80);
+          await this.paste(filename, { foreground: true, activate: false, windowId: afterDlg.windowId });
+          await this._runtime.sleep(180);
+        });
+        check = await this.getNativeDialog();
+        afterDlg = pickActiveDialog(check);
+        afterTf = afterDlg ? pickFilenameField(afterDlg.textFields || [], afterDlg) : null;
+        applied = Boolean(afterTf && filenameMatchesApplied(afterTf.value, filename));
+      }
+
+      if (!applied) {
+        return {
+          ok: false,
+          closed: false,
+          reason: "filename-not-applied",
+          ...(!this._runtime._mode.allowForeground ? { foregroundBlocked: true } : {}),
+          dialog: summarizeNativeDialog(check),
+          elapsedMs: Date.now() - t0
+        };
+      }
+      state = check;
+      if (afterDlg) dialog = afterDlg;
+    }
+
+    // Helper to execute a single dialog button with background-first + verified foreground fallback
+    const triggerButtonAndVerify = async (targetDialog, targetAction, countThreshold, { ignoreOverwritePrompt = false } = {}) => {
+      const targetActStr = utilTypes.isRegExp(targetAction) ? "" : String(targetAction || "").trim().toLowerCase();
+      const targetIsCancel = targetActStr === "cancel";
+      const btn = pickDialogButton(targetDialog.buttons || [], targetAction, targetDialog);
+      if (!btn && !targetIsCancel) {
+        return {
+          closed: false,
+          reason: targetDialog.truncated ? "dialog-truncated" : "button-not-found",
+          button: null,
+          latest: await this.getNativeDialog()
+        };
+      }
+
+      const dlgPid = targetDialog.pid || this.pid;
+      const origSig = dialogSignature(targetDialog);
+
+      // Attempt 1: non-intrusive AXPress / UIA Invoke
+      if (btn?.path) {
+        await callHelper("ax-action", {
+          pid: dlgPid,
+          path: btn.path,
+          action: "press",
+          guardForeground: this._runtime._restoreDepth === 0
+        }).catch(() => {});
+        const check1 = await waitClosedOrChanged(countThreshold, 650, { ignoreOverwritePrompt });
+        if (check1.closed) {
+          return { closed: true, method: IS_WINDOWS ? "uia-background" : "ax-background", button: cleanDialogLabel(btn.title || ""), latest: check1.latest };
+        }
+        if (check1.overwritePrompt) {
+          return { closed: false, overwritePrompt: true, method: "ax-background", button: cleanDialogLabel(btn.title || ""), latest: check1.latest };
+        }
+      }
+
+      // Attempt 2: XPC sheets / modal dialogs often ignore background AXPress & postToPid -> brief single foreground click/key
+      if (!this._runtime._mode.allowForeground) {
+        const latest = await this.getNativeDialog();
+        return { closed: !latest.open, foregroundBlocked: latest.open, button: btn ? cleanDialogLabel(btn.title || "") : null, latest };
+      }
+
+      const fresh = await this.getNativeDialog();
+      if (!fresh.open) return { closed: true, method: "already-closed", button: btn ? cleanDialogLabel(btn.title || "") : null, latest: fresh };
+      const freshDialog = pickActiveDialog(fresh);
+      if (!ignoreOverwritePrompt && dialogLooksOverwritePrompt(freshDialog)) {
+        return { closed: false, overwritePrompt: true, method: "ax-background", button: btn ? cleanDialogLabel(btn.title || "") : null, latest: fresh };
+      }
+      const freshBtn = pickDialogButton(freshDialog.buttons || [], targetAction, freshDialog);
+      if (!freshBtn && !targetIsCancel) {
+        return {
+          closed: false,
+          reason: freshDialog.truncated ? "dialog-truncated" : "button-not-found",
+          button: null,
+          latest: fresh
+        };
+      }
+
+      await this._runtime.withForeground(async () => {
+        await focusDialogHostWindow(freshDialog);
+        if (freshBtn?.frame && freshBtn.frame.width > 2 && freshBtn.frame.height > 2) {
+          const bx = Math.round((freshBtn.frame.x + freshBtn.frame.width / 2) * 10) / 10;
+          const by = Math.round((freshBtn.frame.y + freshBtn.frame.height / 2) * 10) / 10;
+          await this.click({ x: bx, y: by }, { foreground: true, activate: false, ax: false, windowId: freshDialog.windowId });
+        } else if (targetIsCancel) {
+          await this.press("escape", { foreground: true, activate: false, windowId: freshDialog.windowId });
+        }
+      });
+
+      const check2 = await waitClosedOrChanged(countThreshold, Math.min(1200, timeoutMs), { ignoreOverwritePrompt });
+      if (check2.closed || check2.overwritePrompt) {
+        return {
+          closed: check2.closed,
+          overwritePrompt: Boolean(check2.overwritePrompt),
+          method: freshBtn?.frame ? "foreground-click" : "foreground-key",
+          button: freshBtn ? cleanDialogLabel(freshBtn.title || "") : null,
+          latest: check2.latest
+        };
+      }
+
+      // Attempt 3: Only if the exact same dialog is still open and not an overwrite prompt, send Escape (cancel) or Enter (matched save/open/confirm/replace)
+      const recheck = await this.getNativeDialog();
+      if (!recheck.open) {
+        return { closed: true, method: "foreground-click", button: freshBtn ? cleanDialogLabel(freshBtn.title || "") : null, latest: recheck };
+      }
+      const recheckDlg = pickActiveDialog(recheck);
+      if (!ignoreOverwritePrompt && dialogLooksOverwritePrompt(recheckDlg)) {
+        return { closed: false, overwritePrompt: true, method: "foreground-click", button: freshBtn ? cleanDialogLabel(freshBtn.title || "") : null, latest: recheck };
+      }
+      const canKeyFallback = targetIsCancel || Boolean(freshBtn?.isDefault || targetActStr === "save" || targetActStr === "open" || targetActStr === "confirm");
+      if (freshBtn?.frame && canKeyFallback && dialogSignature(recheckDlg) === origSig) {
+        await this._runtime.withForeground(async () => {
+          await focusDialogHostWindow(recheckDlg);
+          await this.press(targetIsCancel ? "escape" : "enter", { foreground: true, activate: false, windowId: recheckDlg.windowId });
+        });
+        const check3 = await waitClosedOrChanged(countThreshold, Math.max(800, timeoutMs - 1200), { ignoreOverwritePrompt });
+        return {
+          closed: check3.closed,
+          overwritePrompt: Boolean(check3.overwritePrompt),
+          method: "foreground-click+key",
+          button: cleanDialogLabel(freshBtn.title || ""),
+          latest: check3.latest
+        };
+      }
+
+      return { closed: false, method: "foreground-click", button: freshBtn ? cleanDialogLabel(freshBtn.title || "") : null, latest: recheck };
+    };
+
+    const alreadyOverwrite = dialogLooksOverwritePrompt(dialog);
+    const ignoreOwInitially = alreadyOverwrite || actionStr === "replace" || actionStr === "overwrite" || isCancelAction;
+    let outcome = await triggerButtonAndVerify(dialog, action, initialCount, { ignoreOverwritePrompt: ignoreOwInitially });
+
+    // If cancelling while an overwrite sub-prompt was open, also cancel the parent Save dialog if it remains open
+    if (isCancelAction && alreadyOverwrite && outcome.latest?.open) {
+      const parentDlg = pickActiveDialog(outcome.latest);
+      if (parentDlg) {
+        outcome = await triggerButtonAndVerify(parentDlg, "cancel", outcome.latest.count || 1, { ignoreOverwritePrompt: true });
+      }
+    }
+
+    // Handle optional overwrite confirmation sheet (ONLY when action intends to save/confirm/replace)
+    if (!outcome.closed && outcome.overwritePrompt) {
+      if (confirmOverwrite) {
+        const owDialog = (outcome.latest?.dialogs || []).find((d) => dialogLooksOverwritePrompt(d));
+        if (owDialog) {
+          // After confirming Replace, require dialog count to drop below the original Save dialog count (both prompt & Save dialog closed)
+          outcome = await triggerButtonAndVerify(owDialog, "replace", initialCount, { ignoreOverwritePrompt: true });
+        }
+      } else {
+        appendHistory({ app: this.name, action: "handleFileDialog", ok: false, overwritePrompt: true, ms: Date.now() - t0 });
+        return {
+          ok: false,
+          closed: false,
+          overwritePrompt: true,
+          button: outcome.button,
+          dialog: summarizeNativeDialog(outcome.latest),
+          elapsedMs: Date.now() - t0,
+          hint: "Overwrite confirmation dialog appeared. Pass { confirmOverwrite: true } to replace, or { action: 'cancel' } to abort."
+        };
+      }
+    }
+
+    const ok = Boolean(outcome.closed);
+    appendHistory({
+      app: this.name,
+      action: "handleFileDialog",
+      dialogAction: utilTypes.isRegExp(action) ? String(action) : String(action),
+      button: outcome.button || "",
+      method: outcome.method || "",
+      closed: ok,
+      ...(outcome.reason ? { reason: outcome.reason } : {}),
+      ms: Date.now() - t0,
+      ok
+    });
+    return {
+      ok,
+      closed: ok,
+      method: outcome.method || null,
+      button: outcome.button || null,
+      ...(outcome.reason ? { reason: outcome.reason } : {}),
+      ...(outcome.foregroundBlocked ? { foregroundBlocked: true } : {}),
+      ...(!ok ? { dialog: summarizeNativeDialog(outcome.latest) } : {}),
+      elapsedMs: Date.now() - t0
+    };
   }
 
   async selectWindow(winOpts = {}) {

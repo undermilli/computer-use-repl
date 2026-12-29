@@ -84,6 +84,9 @@ namespace WinCuaHelper
         [DllImport("user32.dll")]
         public static extern IntPtr GetWindow(IntPtr hWnd, uint uCmd);
 
+        [DllImport("user32.dll")]
+        public static extern bool IsWindowEnabled(IntPtr hWnd);
+
         [DllImport("user32.dll", EntryPoint = "GetWindowLong")]
         private static extern int GetWindowLong32(IntPtr hWnd, int nIndex);
 
@@ -479,6 +482,7 @@ namespace WinCuaHelper
                     case "permissions": CmdPermissions(payload); break;
                     case "state": CmdState(payload); break;
                     case "snapshot": CmdSnapshot(payload); break;
+                    case "dialog-state": CmdDialogState(payload); break;
                     case "ax-action": CmdAxAction(payload); break;
                     case "menu": CmdMenu(payload); break;
                     case "window-op": CmdWindowOp(payload); break;
@@ -1352,6 +1356,217 @@ namespace WinCuaHelper
             res["displays"] = displays;
             res["apps"] = apps;
             res["windowCount"] = windows.Count;
+            EmitJson(res);
+        }
+
+        private sealed class DialogQueueItem
+        {
+            public AutomationElement Element;
+            public List<long> Path;
+            public int Depth;
+        }
+
+        private static void CmdDialogState(Dictionary<string, object> req)
+        {
+            int? pidOpt = GetNullableInt(req, "pid");
+            if (!pidOpt.HasValue) EmitError("Missing required parameter: pid", "ERR_INVALID_ARGS");
+            int pid = pidOpt.Value;
+            var sw = Stopwatch.StartNew();
+            const long budgetMs = 450;
+
+            // Enumerate all visible top-level windows so cross-process dialogs owned by `pid`
+            // (e.g. Chrome's utility-process #32770 Save/Open file picker) are also captured.
+            var allWins = EnumerateTopLevelWindows(true, null);
+            var dialogsOut = new List<Dictionary<string, object>>();
+
+            for (int wIdx = 0; wIdx < allWins.Count; wIdx++)
+            {
+                if (sw.ElapsedMilliseconds >= budgetMs) break;
+                var w = allWins[wIdx];
+                if (!w.OnScreen) continue;
+
+                IntPtr ownerHwnd = NativeMethods.GetWindow(w.Hwnd, NativeMethods.GW_OWNER);
+                uint ownerPid = 0;
+                if (ownerHwnd != IntPtr.Zero)
+                {
+                    NativeMethods.GetWindowThreadProcessId(ownerHwnd, out ownerPid);
+                }
+                bool belongsToTarget = (w.Pid == pid) || (ownerHwnd != IntPtr.Zero && (int)ownerPid == pid);
+                if (!belongsToTarget) continue;
+
+                string cls = GetWindowClassName(w.Hwnd) ?? "";
+                bool isStandardDialog = string.Equals(cls, "#32770", StringComparison.Ordinal);
+                bool ownerDisabled = (ownerHwnd != IntPtr.Zero) && !NativeMethods.IsWindowEnabled(ownerHwnd);
+                bool isModal = false;
+                AutomationElement rootEl = null;
+
+                try
+                {
+                    rootEl = AutomationElement.FromHandle(w.Hwnd);
+                    if (rootEl != null)
+                    {
+                        object modalObj = rootEl.GetCurrentPropertyValue(WindowPattern.IsModalProperty, true);
+                        if (modalObj is bool && (bool)modalObj) isModal = true;
+                    }
+                }
+                catch { }
+
+                // Require true modality: either UIA IsModal or a #32770 dialog whose owner window is disabled
+                // (avoids false positives on non-modal Find boxes or standalone #32770 main windows).
+                if (!isModal && !(isStandardDialog && ownerDisabled)) continue;
+                if (rootEl == null) continue;
+
+                var buttons = new List<Dictionary<string, object>>();
+                var textFields = new List<Dictionary<string, object>>();
+                var texts = new List<string>();
+                int visited = 0;
+                bool truncated = false;
+
+                // Breadth-first search and skip file-list containers so buttons/filename are never starved
+                var queue = new Queue<DialogQueueItem>();
+                var rootPath = new List<long> { w.WindowId };
+                queue.Enqueue(new DialogQueueItem { Element = rootEl, Path = rootPath, Depth = 0 });
+
+                while (queue.Count > 0)
+                {
+                    if (visited >= 260 || sw.ElapsedMilliseconds >= budgetMs)
+                    {
+                        truncated = true;
+                        break;
+                    }
+                    DialogQueueItem cur = queue.Dequeue();
+                    visited++;
+
+                    string ctrlName = "";
+                    string name = "";
+                    string autoId = "";
+                    string val = "";
+                    bool enabled = true;
+                    Dictionary<string, object> frame = null;
+
+                    try
+                    {
+                        ControlType ct = cur.Element.Current.ControlType;
+                        if (ct != null)
+                        {
+                            string prog = ct.ProgrammaticName ?? "";
+                            ctrlName = prog.StartsWith("ControlType.") ? prog.Substring("ControlType.".Length) : prog;
+                        }
+                        name = cur.Element.Current.Name ?? "";
+                        autoId = cur.Element.Current.AutomationId ?? "";
+                        enabled = cur.Element.Current.IsEnabled;
+                        System.Windows.Rect r = cur.Element.Current.BoundingRectangle;
+                        if (!r.IsEmpty && !double.IsNaN(r.X) && !double.IsInfinity(r.X) &&
+                            !double.IsNaN(r.Y) && !double.IsInfinity(r.Y) &&
+                            !double.IsNaN(r.Width) && !double.IsInfinity(r.Width) &&
+                            !double.IsNaN(r.Height) && !double.IsInfinity(r.Height) &&
+                            r.Width > 0 && r.Height > 0)
+                        {
+                            frame = new Dictionary<string, object>
+                            {
+                                { "x", Round1(r.X) },
+                                { "y", Round1(r.Y) },
+                                { "width", Round1(r.Width) },
+                                { "height", Round1(r.Height) }
+                            };
+                        }
+                    }
+                    catch { }
+
+                    if (ctrlName == "Button" || ctrlName == "SplitButton")
+                    {
+                        if (!string.Equals(autoId, "DropDown", StringComparison.OrdinalIgnoreCase))
+                        {
+                            var b = new Dictionary<string, object>();
+                            b["role"] = ctrlName;
+                            b["title"] = name;
+                            b["enabled"] = enabled;
+                            b["isDefault"] = (autoId == "1");
+                            b["path"] = new List<long>(cur.Path);
+                            if (!string.IsNullOrEmpty(autoId)) b["identifier"] = autoId;
+                            if (frame != null) b["frame"] = frame;
+                            buttons.Add(b);
+                        }
+                    }
+                    else if (ctrlName == "Edit" || ctrlName == "ComboBox")
+                    {
+                        try
+                        {
+                            object vpObj;
+                            if (cur.Element.TryGetCurrentPattern(ValuePattern.Pattern, out vpObj))
+                            {
+                                val = ((ValuePattern)vpObj).Current.Value ?? "";
+                            }
+                        }
+                        catch { }
+                        var tf = new Dictionary<string, object>();
+                        tf["role"] = ctrlName;
+                        tf["title"] = name;
+                        tf["value"] = val;
+                        tf["enabled"] = enabled;
+                        tf["path"] = new List<long>(cur.Path);
+                        if (!string.IsNullOrEmpty(autoId)) tf["identifier"] = autoId;
+                        if (frame != null) tf["frame"] = frame;
+                        textFields.Add(tf);
+                    }
+                    else if (ctrlName == "Text" && texts.Count < 6)
+                    {
+                        string clean = (name ?? "").Trim();
+                        if (!string.IsNullOrEmpty(clean) && clean.Length <= 160 && !texts.Contains(clean))
+                        {
+                            texts.Add(clean);
+                        }
+                    }
+
+                    if (cur.Depth >= 7 || ctrlName == "List" || ctrlName == "Tree" || ctrlName == "DataGrid" || ctrlName == "Table" || ctrlName == "Header")
+                    {
+                        continue;
+                    }
+                    var children = GetUiaChildren(cur.Element);
+                    for (int i = 0; i < children.Count; i++)
+                    {
+                        var nextPath = new List<long>(cur.Path);
+                        nextPath.Add(i);
+                        queue.Enqueue(new DialogQueueItem { Element = children[i], Path = nextPath, Depth = cur.Depth + 1 });
+                    }
+                }
+
+                bool hasFilenameControl = false;
+                for (int tfi = 0; tfi < textFields.Count; tfi++)
+                {
+                    var tf = textFields[tfi];
+                    string id = tf.ContainsKey("identifier") ? (tf["identifier"] as string ?? "") : "";
+                    string tTitle = (tf["title"] as string ?? "").ToLowerInvariant();
+                    if (id == "1148" || id == "1001" || tTitle.Contains("file name") || tTitle.Contains("파일 이름"))
+                    {
+                        hasFilenameControl = true;
+                        break;
+                    }
+                }
+
+                var dObj = new Dictionary<string, object>();
+                dObj["kind"] = (isStandardDialog && hasFilenameControl) ? "file_dialog" : "dialog";
+                dObj["pid"] = w.Pid;
+                dObj["windowIndex"] = wIdx;
+                dObj["windowId"] = w.WindowId;
+                dObj["className"] = cls;
+                dObj["title"] = w.Title ?? "";
+                dObj["path"] = rootPath;
+                dObj["frame"] = RectToDict(w.Rect);
+                dObj["truncated"] = truncated;
+                dObj["texts"] = texts;
+                dObj["buttons"] = buttons;
+                dObj["textFields"] = textFields;
+                dialogsOut.Add(dObj);
+            }
+
+            var res = new Dictionary<string, object>();
+            res["ok"] = true;
+            res["pid"] = pid;
+            res["open"] = dialogsOut.Count > 0;
+            res["count"] = dialogsOut.Count;
+            res["elapsedMs"] = sw.ElapsedMilliseconds;
+            res["dialogs"] = dialogsOut;
             EmitJson(res);
         }
 

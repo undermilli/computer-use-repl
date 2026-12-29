@@ -1189,8 +1189,35 @@ export class TabHandle {
   }
 
   async _getBrowserApp() {
+    if (this._browserAppCache) return this._browserAppCache;
     const target = this.pid || appNameForBrowser(this.browser);
-    return this._runtime.getApp(target, { quiet: true, snapshot: false, launch: false });
+    const app = await this._runtime.getApp(target, { quiet: true, snapshot: false, launch: false });
+    this._browserAppCache = app;
+    return app;
+  }
+
+  async getNativeDialog(opts = {}) {
+    const app = await this._getBrowserApp();
+    return app.getNativeDialog(opts);
+  }
+
+  async handleFileDialog(opts = {}) {
+    const app = await this._getBrowserApp();
+    return app.handleFileDialog(opts);
+  }
+
+  async _peekNativeDialog() {
+    try {
+      const app = await this._getBrowserApp();
+      const ds = await app.getNativeDialog({ timeoutMs: 1200 });
+      if (ds?.open && ds.summary) {
+        return {
+          ...ds.summary,
+          hint: "OS file dialog/sheet is open over the browser (invisible to tab.screenshot/DOM). Call await tab.handleFileDialog({ action: 'save' | 'open' | 'cancel', filename?, folder? })."
+        };
+      }
+    } catch {}
+    return null;
   }
 
   _assertForegroundAllowed(actionName) {
@@ -1871,7 +1898,8 @@ export class TabHandle {
         modifiers
       });
     }
-    return { ok: true, x: pt.x, y: pt.y, button, count, method: "cdp-background" };
+    const nativeDialog = await this._peekNativeDialog();
+    return { ok: true, x: pt.x, y: pt.y, button, count, method: "cdp-background", ...(nativeDialog ? { nativeDialog } : {}) };
   }
 
   async doubleClick(target, opts = {}) {
@@ -2576,9 +2604,10 @@ export class TabHandle {
       const bytes = res?.data ? Buffer.byteLength(res.data, "base64") : 0;
       const out = { ok: true, backend: this.backend, base64: res.data, mimeType };
       if (emit) await this._runtime._emitImageInternal(out);
+      const nativeDialog = await this._peekNativeDialog();
       return emit
-        ? { ok: true, backend: this.backend, method, bytes, emitted: true }
-        : { ok: true, backend: this.backend, method, bytes, mimeType, base64: res.data, emitted: false };
+        ? { ok: true, backend: this.backend, method, bytes, emitted: true, ...(nativeDialog ? { nativeDialog } : {}) }
+        : { ok: true, backend: this.backend, method, bytes, mimeType, base64: res.data, emitted: false, ...(nativeDialog ? { nativeDialog } : {}) };
     }
     const app = await this._getBrowserApp();
     return app.screenshot({ windowId: this.windowId || undefined, emit });
