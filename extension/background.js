@@ -34,6 +34,9 @@ let lastPingAt = 0;
 const attachedTabs = new Set(); // Set<number>
 const attachingTabs = new Map(); // Map<number, Promise<void>>
 const detachingTabs = new Map(); // Map<number, Promise<object>>
+const pendingBridgeReqs = new Map(); // Map<number, { resolve, reject, timer }>
+let nextBridgeReqId = 1;
+const SETTINGS_URL_RE = /^http:\/\/127\.0\.0\.1:\d{1,5}\/settings\?token=[a-f0-9]{64}$/;
 
 function detectBrowserName() {
   const ua = (navigator.userAgent || "").toLowerCase();
@@ -108,7 +111,33 @@ function disconnectSocket(nextStatus = "disconnected", err = "") {
   if (cur) {
     try { cur.close(); } catch {}
   }
+  for (const [id, p] of pendingBridgeReqs.entries()) {
+    clearTimeout(p.timer);
+    pendingBridgeReqs.delete(id);
+    p.reject(new Error("Bridge disconnected"));
+  }
   setStatus(nextStatus, err);
+}
+
+function sendBridgeRequest(method, timeoutMs = 3000) {
+  if (!ws || ws.readyState !== WebSocket.OPEN || !authenticated) {
+    return Promise.reject(new Error("Connect to the local Computer Use REPL server first."));
+  }
+  const reqId = nextBridgeReqId++;
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      pendingBridgeReqs.delete(reqId);
+      reject(new Error("Local server did not respond (update Computer Use REPL plugin to v1.2.0+)."));
+    }, timeoutMs);
+    pendingBridgeReqs.set(reqId, { resolve, reject, timer });
+    try {
+      ws.send(JSON.stringify({ type: "client_request", reqId, method }));
+    } catch (err) {
+      clearTimeout(timer);
+      pendingBridgeReqs.delete(reqId);
+      reject(err);
+    }
+  });
 }
 
 async function fetchNativeConfig({ force = false } = {}) {
@@ -291,6 +320,15 @@ async function ensureConnected({ force = false, allowNativeRefresh = true } = {}
       try {
         socket.send(JSON.stringify({ type: "pong", ts: Date.now() }));
       } catch {}
+      return;
+    }
+
+    if (msg.type === "client_response" && msg.reqId !== undefined && pendingBridgeReqs.has(msg.reqId)) {
+      const p = pendingBridgeReqs.get(msg.reqId);
+      pendingBridgeReqs.delete(msg.reqId);
+      clearTimeout(p.timer);
+      if (msg.error) p.reject(new Error(String(msg.error)));
+      else p.resolve(msg.result);
       return;
     }
 
@@ -651,6 +689,20 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     if (msg?.type === "detachAll") {
       const res = await detachAllTabs();
       sendResponse(res);
+      return;
+    }
+    if (msg?.type === "openVisualSettings") {
+      try {
+        const res = await sendBridgeRequest("getSettingsUrl", 3000);
+        if (!res?.ok || !res?.url || !SETTINGS_URL_RE.test(res.url)) {
+          sendResponse({ ok: false, error: res?.error || "Settings page unavailable on local server." });
+          return;
+        }
+        await chrome.tabs.create({ url: res.url, active: true });
+        sendResponse({ ok: true });
+      } catch (err) {
+        sendResponse({ ok: false, error: err?.message || String(err) });
+      }
       return;
     }
     sendResponse({ ok: false, error: "unknown_message" });

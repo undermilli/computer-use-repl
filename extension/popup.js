@@ -13,6 +13,7 @@ const elAutoGroupCreated = document.getElementById("autoGroupCreated");
 const elAutoGroupAttached = document.getElementById("autoGroupAttached");
 const elSaveBtn = document.getElementById("saveBtn");
 const elDetachBtn = document.getElementById("detachBtn");
+const elVisualSettingsBtn = document.getElementById("visualSettingsBtn");
 const elExtIdRow = document.getElementById("extIdRow");
 
 const STATUS_TEXT = {
@@ -118,6 +119,21 @@ elAutoPairBtn.addEventListener("click", async () => {
 elDetachBtn.addEventListener("click", async () => {
   await chrome.runtime.sendMessage({ type: "detachAll" });
   await refresh(false);
+});
+
+elVisualSettingsBtn.addEventListener("click", async () => {
+  elVisualSettingsBtn.disabled = true;
+  try {
+    const res = await chrome.runtime.sendMessage({ type: "openVisualSettings" });
+    if (res?.ok) {
+      window.close();
+    } else {
+      elMeta.className = "meta error";
+      elMeta.textContent = res?.error || "Could not open local settings page.";
+    }
+  } finally {
+    elVisualSettingsBtn.disabled = false;
+  }
 });
 
 refresh(true);

@@ -24168,7 +24168,7 @@ var ExtensionClient = class {
         this.browser = String(msg.browser || "chrome").toLowerCase();
         this.version = String(msg.version || "");
         this.extensionId = String(msg.extensionId || "");
-        this._sendJson({ type: "welcome", ts: Date.now() });
+        this._sendJson({ type: "welcome", ts: Date.now(), jevConfigured: getJevStatus().configured });
         this._onAuthenticated(this);
       } else {
         this._sendJson({ type: "auth_error", error: "Invalid bridge token" });
@@ -24177,6 +24177,23 @@ var ExtensionClient = class {
       return;
     }
     if (msg?.type === "pong") {
+      return;
+    }
+    if (msg?.type === "client_request" && msg.reqId !== void 0) {
+      if (msg.method === "getSettingsUrl") {
+        const res = getSettingsPageUrl();
+        this._sendJson({
+          type: "client_response",
+          reqId: msg.reqId,
+          result: { ...res, jev: getJevStatus() }
+        });
+      } else {
+        this._sendJson({
+          type: "client_response",
+          reqId: msg.reqId,
+          error: `Unsupported client_request method: ${String(msg.method || "")}`
+        });
+      }
       return;
     }
     if (msg?.id !== void 0 && this._pending.has(msg.id)) {
