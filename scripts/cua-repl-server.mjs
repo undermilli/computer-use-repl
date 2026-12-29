@@ -23001,7 +23001,7 @@ All actions run in **strict background mode by default** (direct ${TREE_TECH} ac
 - \`await app.windows()\` \u2014 List app windows (id, title, bounds, minimized).
 - \`await app.screenshot({ windowId, crop, maxDimension: 1600, format: "png" | "jpeg", quality: 0.75, annotate: false | true | "actionable" | "all", emit: true })\` \u2014 Background-capable window capture via ${CAPTURE_TECH} (\`annotate: true\` / \`"actionable"\` draws clean Set-of-Mark boxes only on clickable/input controls; \`"all"\` includes text/containers).
 - \`await app.ocr({ windowId, crop, maxDimension: 1800, level: "accurate" | "fast", fast: false, languageCorrection, timeoutMs: 45000, languages: ["ko-KR", "en-US"] })\` \u2014 Run ${OCR_TECH} on the app window and get text + logical bounding boxes (use \`crop\` on large windows; \`level: "fast"\` is ultra-fast ~0.2s for Latin/English text, while Korean/CJK requires default \`"accurate"\`).
-- \`await app.locateVisual(queryOrMap, { windowId, crop, maxDimension: 1280, minConfidence: 0.55 })\` / \`await app.clickVisual(query, opts)\` / \`await app.waitForVisual(condition, { timeoutMs: 15000, intervalMs: 800, minConfidence: 0.7 })\` \u2014 *(Optional, active when Jev is configured)* Fast (~350ms) visual element grounding & state verification inside one \`js\` call without a full LLM screenshot round-trip. \`locateVisual\` accepts a string, array, or \`{ key: description }\` map in a single batched call; \`clickVisual\` refuses to click when confidence < threshold so you can fall back to \`app.screenshot()\`.
+- \`await app.locateVisual(queryOrMap, { windowId, crop, maxDimension: 1500, minConfidence: 0.55 })\` / \`await app.clickVisual(query, opts)\` / \`await app.waitForVisual(condition, { timeoutMs: 15000, intervalMs: 800, minConfidence: 0.7 })\` \u2014 *(Optional, active when Jev is configured)* Fast (~350ms) visual element grounding & state verification inside one \`js\` call without a full LLM screenshot round-trip. \`locateVisual\` accepts a string, array, or \`{ key: description }\` map in a single batched call; \`clickVisual\` refuses to click when confidence < threshold so you can fall back to \`app.screenshot()\`.
 - \`await app.waitFor(query, { timeoutMs: 10000, intervalMs: 400 })\` \u2014 Poll snapshots until an element matches.
 
 ## Actions (Strict background by default: ${TREE_TECH} \u2192 \`${BG_INPUT_TECH}\`; explicit \`{ foreground: true }\` fallback)
@@ -23050,8 +23050,8 @@ Use the \`cua\` browser surface when coordinating native ${OS_LABEL} apps and br
 - \`await tab.navigate(url)\` \u2014 Navigate to a URL in the background.
 - \`await tab.eval(jsExprOrFn, ...args)\` (alias \`tab.evaluate\`) \u2014 Evaluate a JS expression string or pass a JS function directly (\`await tab.eval((q) => ..., "hello")\`, avoids string/regex double-escaping bugs!).
 - \`await tab.getText()\` \u2014 Extract visible page text.
-- \`await tab.screenshot({ emit: true, fullPage: false, allowTabPeek: true, format: "png"|"jpeg"|"webp" })\` \u2014 Capture page surface in background (\`fromSurface: true\`). If Chromium stalls compositor frames on an inactive tab (common on Windows), \`allowTabPeek: true\` briefly activates the tab inside its window **without raising/focusing the OS window** and immediately restores the previous active tab. When \`emit: false\`, also returns \`base64\`, \`mimeType\`, and \`bytes\`.
-- \`await tab.locateVisual(queryOrMap, { minConfidence: 0.55, quality: 75 })\` / \`await tab.clickVisual(query, { button, count, modifiers, minConfidence: 0.55 })\` / \`await tab.waitForVisual(condition, { timeoutMs: 15000, intervalMs: 800, minConfidence: 0.7 })\` \u2014 *(Optional, active when Jev is configured)* Fast (~350ms) visual element grounding & zero-focus CDP click directly on canvas/remote-desktop/video/complex web tabs (e.g., Chrome Remote Desktop) without multi-turn \`tab.screenshot()\` + \`read_file\` round-trips. \`clickVisual\` refuses to click when confidence < threshold so you can fall back to \`tab.screenshot()\`.
+- \`await tab.screenshot({ emit: true, fullPage: false, allowTabPeek: true, format: "png"|"jpeg"|"webp", maxDimension: 1568 })\` \u2014 Capture page surface in background (\`fromSurface: true\`, 1x native CSS resolution up to \`maxDimension\` by default to avoid Retina 2x bloat; pass \`maxDimension: 0\` for full device pixel ratio). If Chromium stalls compositor frames on an inactive tab (common on Windows), \`allowTabPeek: true\` briefly activates the tab inside its window **without raising/focusing the OS window** and immediately restores the previous active tab. When \`emit: false\`, also returns \`base64\`, \`mimeType\`, and \`bytes\`.
+- \`await tab.locateVisual(queryOrMap, { minConfidence: 0.55, quality: 80, maxDimension: 1500 })\` / \`await tab.clickVisual(query, { button, count, modifiers, minConfidence: 0.55 })\` / \`await tab.waitForVisual(condition, { timeoutMs: 15000, intervalMs: 800, minConfidence: 0.7 })\` \u2014 *(Optional, active when Jev is configured)* Fast (~350ms) visual element grounding & zero-focus CDP click directly on canvas/remote-desktop/video/complex web tabs (e.g., Chrome Remote Desktop) without multi-turn \`tab.screenshot()\` + \`read_file\` round-trips. \`clickVisual\` refuses to click when confidence < threshold so you can fall back to \`tab.screenshot()\`.
 - \`await tab.close()\` \u2014 Close the tab in the background.
 - \`await tab.focus()\` \u2014 Activate the tab (blocked when \`allowForeground: false\`).
 `.trim();
@@ -26926,16 +26926,34 @@ var TabHandle = class {
       method: usedDataTransfer ? "cdp-datatransfer" : "cdp-setFileInputFiles"
     };
   }
-  async screenshot({ emit = true, fullPage = false, timeoutMs, allowTabPeek = true, format = "png", quality } = {}) {
+  async screenshot({ emit = true, fullPage = false, timeoutMs, allowTabPeek = true, format = "png", quality, maxDimension = 1568 } = {}) {
     this._runtime._checkCancel();
     if (this._hasCdp()) {
       const fmt = format === "jpeg" || format === "webp" ? format : "png";
       const mimeType = fmt === "jpeg" ? "image/jpeg" : fmt === "webp" ? "image/webp" : "image/png";
+      let clip = void 0;
+      if (!fullPage && maxDimension !== 0 && maxDimension !== null) {
+        const vp = await this._getViewportBounds().catch(() => null);
+        if (vp && vp.width > 0 && vp.height > 0) {
+          const cap = Math.max(100, Number(maxDimension) || 1568);
+          const dpr = Math.max(1, Number(vp.dpr) || 1);
+          const physMaxSide = Math.max(vp.width, vp.height) * dpr;
+          const scale = Math.min(1, cap / physMaxSide);
+          clip = {
+            x: vp.scrollX || 0,
+            y: vp.scrollY || 0,
+            width: vp.width,
+            height: vp.height,
+            scale
+          };
+        }
+      }
       const shotParams = {
         format: fmt,
         fromSurface: true,
         ...fullPage ? { captureBeyondViewport: true } : {},
-        ...fmt !== "png" ? { quality: Math.max(1, Math.min(100, Number(quality) || 85)) } : {}
+        ...clip ? { clip } : {},
+        ...fmt !== "png" ? { quality: Math.max(1, Math.min(100, Number(quality) || 80)) } : {}
       };
       const totalTimeout = Math.max(4e3, Number(timeoutMs) || 15e3);
       const canPeek = this.backend === "extension" && Boolean(this._extClient) && allowTabPeek !== false && this.tabId !== null;
@@ -27044,11 +27062,25 @@ var TabHandle = class {
   async _getViewportBounds() {
     let vp = null;
     try {
-      vp = await this.eval(() => ({ width: window.innerWidth, height: window.innerHeight }));
+      vp = await this.eval(() => ({
+        width: window.innerWidth,
+        height: window.innerHeight,
+        scrollX: window.scrollX || 0,
+        scrollY: window.scrollY || 0,
+        dpr: window.devicePixelRatio || 1
+      }));
     } catch {
     }
     if (vp && Number(vp.width) > 0 && Number(vp.height) > 0) {
-      return { x: 0, y: 0, width: Number(vp.width), height: Number(vp.height) };
+      return {
+        x: 0,
+        y: 0,
+        width: Number(vp.width),
+        height: Number(vp.height),
+        scrollX: Number(vp.scrollX) || 0,
+        scrollY: Number(vp.scrollY) || 0,
+        dpr: Math.max(1, Number(vp.dpr) || 1)
+      };
     }
     if (this._hasCdp()) {
       try {
@@ -27056,7 +27088,11 @@ var TabHandle = class {
         const box = metrics?.cssVisualViewport || metrics?.cssLayoutViewport || metrics?.visualViewport || metrics?.layoutViewport;
         const w = Number(box?.clientWidth || box?.width);
         const h = Number(box?.clientHeight || box?.height);
-        if (w > 0 && h > 0) return { x: 0, y: 0, width: w, height: h };
+        const sx = Number(box?.pageX) || 0;
+        const sy = Number(box?.pageY) || 0;
+        const rawW = Number(metrics?.visualViewport?.clientWidth || metrics?.layoutViewport?.clientWidth || 0);
+        const dpr = rawW > 0 && w > 0 ? Math.max(1, rawW / w) : 1;
+        if (w > 0 && h > 0) return { x: 0, y: 0, width: w, height: h, scrollX: sx, scrollY: sy, dpr };
       } catch {
       }
     }
@@ -27068,13 +27104,15 @@ var TabHandle = class {
       throw new Error(extensionInstallHint("tab.locateVisual()"));
     }
     const t0 = Date.now();
+    const maxDimension = Math.min(1560, Math.max(320, Number(opts.maxDimension) || 1500));
     const [logicalBounds, shot] = await Promise.all([
       this._getViewportBounds(),
       this.screenshot({
         emit: false,
         fullPage: false,
         format: "jpeg",
-        quality: opts.quality ?? 75,
+        quality: opts.quality ?? 80,
+        maxDimension,
         allowTabPeek: opts.allowTabPeek !== false,
         timeoutMs: opts.captureTimeoutMs
       })
@@ -27159,6 +27197,7 @@ var TabHandle = class {
     let attempts = 0;
     let last = null;
     let lastError = null;
+    const maxDimension = Math.min(1560, Math.max(320, Number(opts.maxDimension) || 1200));
     while (true) {
       this._runtime._checkCancel();
       attempts += 1;
@@ -27167,7 +27206,8 @@ var TabHandle = class {
         emit: false,
         fullPage: false,
         format: "jpeg",
-        quality: opts.quality ?? 70,
+        quality: opts.quality ?? 75,
+        maxDimension,
         allowTabPeek: opts.allowTabPeek !== false,
         timeoutMs: opts.captureTimeoutMs
       });
@@ -28534,14 +28574,15 @@ var AppHandle = class {
     this._runtime._checkCancel();
     const t0 = Date.now();
     const windowId = opts.windowId ?? this._lastWindowId;
+    const maxDimension = Math.min(1560, Math.max(320, Number(opts.maxDimension) || 1500));
     const shot = await callHelper("screenshot", {
       mode: "window",
       pid: this.pid,
       windowId,
       crop: opts.crop,
-      maxDimension: opts.maxDimension ?? 1280,
+      maxDimension,
       format: "jpeg",
-      quality: opts.quality ?? 0.75,
+      quality: opts.quality ?? 0.8,
       showCursor: false,
       includeBase64: true
     });
@@ -28640,7 +28681,7 @@ var AppHandle = class {
         pid: this.pid,
         windowId: opts.windowId ?? this._lastWindowId,
         crop: opts.crop,
-        maxDimension: opts.maxDimension ?? 800,
+        maxDimension: Math.min(1560, Math.max(320, Number(opts.maxDimension) || 1200)),
         format: "jpeg",
         quality: opts.quality ?? 0.75,
         showCursor: false,

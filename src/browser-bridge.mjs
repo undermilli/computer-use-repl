@@ -2446,16 +2446,34 @@ export class TabHandle {
     };
   }
 
-  async screenshot({ emit = true, fullPage = false, timeoutMs, allowTabPeek = true, format = "png", quality } = {}) {
+  async screenshot({ emit = true, fullPage = false, timeoutMs, allowTabPeek = true, format = "png", quality, maxDimension = 1568 } = {}) {
     this._runtime._checkCancel();
     if (this._hasCdp()) {
       const fmt = format === "jpeg" || format === "webp" ? format : "png";
       const mimeType = fmt === "jpeg" ? "image/jpeg" : fmt === "webp" ? "image/webp" : "image/png";
+      let clip = undefined;
+      if (!fullPage && maxDimension !== 0 && maxDimension !== null) {
+        const vp = await this._getViewportBounds().catch(() => null);
+        if (vp && vp.width > 0 && vp.height > 0) {
+          const cap = Math.max(100, Number(maxDimension) || 1568);
+          const dpr = Math.max(1, Number(vp.dpr) || 1);
+          const physMaxSide = Math.max(vp.width, vp.height) * dpr;
+          const scale = Math.min(1, cap / physMaxSide);
+          clip = {
+            x: vp.scrollX || 0,
+            y: vp.scrollY || 0,
+            width: vp.width,
+            height: vp.height,
+            scale
+          };
+        }
+      }
       const shotParams = {
         format: fmt,
         fromSurface: true,
         ...(fullPage ? { captureBeyondViewport: true } : {}),
-        ...(fmt !== "png" ? { quality: Math.max(1, Math.min(100, Number(quality) || 85)) } : {})
+        ...(clip ? { clip } : {}),
+        ...(fmt !== "png" ? { quality: Math.max(1, Math.min(100, Number(quality) || 80)) } : {})
       };
       const totalTimeout = Math.max(4000, Number(timeoutMs) || 15000);
       const canPeek = this.backend === "extension" && Boolean(this._extClient) && allowTabPeek !== false && this.tabId !== null;
@@ -2569,10 +2587,24 @@ export class TabHandle {
   async _getViewportBounds() {
     let vp = null;
     try {
-      vp = await this.eval(() => ({ width: window.innerWidth, height: window.innerHeight }));
+      vp = await this.eval(() => ({
+        width: window.innerWidth,
+        height: window.innerHeight,
+        scrollX: window.scrollX || 0,
+        scrollY: window.scrollY || 0,
+        dpr: window.devicePixelRatio || 1
+      }));
     } catch {}
     if (vp && Number(vp.width) > 0 && Number(vp.height) > 0) {
-      return { x: 0, y: 0, width: Number(vp.width), height: Number(vp.height) };
+      return {
+        x: 0,
+        y: 0,
+        width: Number(vp.width),
+        height: Number(vp.height),
+        scrollX: Number(vp.scrollX) || 0,
+        scrollY: Number(vp.scrollY) || 0,
+        dpr: Math.max(1, Number(vp.dpr) || 1)
+      };
     }
     if (this._hasCdp()) {
       try {
@@ -2580,7 +2612,11 @@ export class TabHandle {
         const box = metrics?.cssVisualViewport || metrics?.cssLayoutViewport || metrics?.visualViewport || metrics?.layoutViewport;
         const w = Number(box?.clientWidth || box?.width);
         const h = Number(box?.clientHeight || box?.height);
-        if (w > 0 && h > 0) return { x: 0, y: 0, width: w, height: h };
+        const sx = Number(box?.pageX) || 0;
+        const sy = Number(box?.pageY) || 0;
+        const rawW = Number(metrics?.visualViewport?.clientWidth || metrics?.layoutViewport?.clientWidth || 0);
+        const dpr = (rawW > 0 && w > 0) ? Math.max(1, rawW / w) : 1;
+        if (w > 0 && h > 0) return { x: 0, y: 0, width: w, height: h, scrollX: sx, scrollY: sy, dpr };
       } catch {}
     }
     throw new Error("Could not determine browser tab viewport dimensions for visual grounding.");
@@ -2592,13 +2628,16 @@ export class TabHandle {
       throw new Error(extensionInstallHint("tab.locateVisual()"));
     }
     const t0 = Date.now();
+    // Jev accepts up to 1568px on the longest side; default 1500 preserves 1x native sharpness without Retina 2x bloat
+    const maxDimension = Math.min(1560, Math.max(320, Number(opts.maxDimension) || 1500));
     const [logicalBounds, shot] = await Promise.all([
       this._getViewportBounds(),
       this.screenshot({
         emit: false,
         fullPage: false,
         format: "jpeg",
-        quality: opts.quality ?? 75,
+        quality: opts.quality ?? 80,
+        maxDimension,
         allowTabPeek: opts.allowTabPeek !== false,
         timeoutMs: opts.captureTimeoutMs
       })
@@ -2686,6 +2725,7 @@ export class TabHandle {
     let last = null;
     let lastError = null;
 
+    const maxDimension = Math.min(1560, Math.max(320, Number(opts.maxDimension) || 1200));
     while (true) {
       this._runtime._checkCancel();
       attempts += 1;
@@ -2694,7 +2734,8 @@ export class TabHandle {
         emit: false,
         fullPage: false,
         format: "jpeg",
-        quality: opts.quality ?? 70,
+        quality: opts.quality ?? 75,
+        maxDimension,
         allowTabPeek: opts.allowTabPeek !== false,
         timeoutMs: opts.captureTimeoutMs
       });

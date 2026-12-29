@@ -1214,14 +1214,15 @@ export class AppHandle {
     this._runtime._checkCancel();
     const t0 = Date.now();
     const windowId = opts.windowId ?? this._lastWindowId;
+    const maxDimension = Math.min(1560, Math.max(320, Number(opts.maxDimension) || 1500));
     const shot = await callHelper("screenshot", {
       mode: "window",
       pid: this.pid,
       windowId,
       crop: opts.crop,
-      maxDimension: opts.maxDimension ?? 1280,
+      maxDimension,
       format: "jpeg",
-      quality: opts.quality ?? 0.75,
+      quality: opts.quality ?? 0.8,
       showCursor: false,
       includeBase64: true
     });
@@ -1323,7 +1324,7 @@ export class AppHandle {
         pid: this.pid,
         windowId: opts.windowId ?? this._lastWindowId,
         crop: opts.crop,
-        maxDimension: opts.maxDimension ?? 800,
+        maxDimension: Math.min(1560, Math.max(320, Number(opts.maxDimension) || 1200)),
         format: "jpeg",
         quality: opts.quality ?? 0.75,
         showCursor: false,
