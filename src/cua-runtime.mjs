@@ -515,6 +515,10 @@ function resolvePreferBackground(opts = {}, mode = null) {
   return (mode?.background ?? "strict") !== "foreground";
 }
 
+function isPidDelivery(delivery) {
+  return delivery === "pid" || delivery === "skylight-pid" || delivery === "uia-point";
+}
+
 function resolveStrictBackground(opts = {}, mode = null) {
   if (opts.background === "strict" || opts.postToPid === true) return true;
   if (
@@ -849,9 +853,9 @@ export class AppHandle {
     const modifiers = opts.modifiers || [];
     const preferBackground = resolvePreferBackground(opts, this._runtime._mode);
     const strictBg = resolveStrictBackground(opts, this._runtime._mode);
-    const windowId = opts.windowId ?? this._lastWindowId ?? undefined;
-
     const el = this._resolveTargetElement(target);
+    const explicitWindowId = opts.windowId ?? el?.windowId ?? undefined;
+    const windowId = explicitWindowId ?? this._lastWindowId ?? undefined;
     const explicitHid =
       opts.ax === false || opts.foreground === true || opts.background === false || opts.background === "foreground";
     const tryAx =
@@ -906,10 +910,12 @@ export class AppHandle {
         modifiers,
         delivery: strictBg ? "pid" : "hid",
         pid: this.pid,
-        windowId,
+        ...(explicitWindowId !== undefined ? { windowId: explicitWindowId } : (this._lastWindowId !== undefined ? { windowIdHint: this._lastWindowId } : {})),
+        ...(opts.keepActive ? { keepActive: true } : {}),
+        ...(opts.ax === false || opts.uiaPoint === false ? { uiaPoint: false } : {}),
         guardForeground: this._runtime._restoreDepth === 0
       });
-      if (!strictBg && inputRes?.delivery !== "pid") {
+      if (!strictBg && !isPidDelivery(inputRes?.delivery)) {
         this._runtime._markPhysicalCursorMoved();
       }
       return inputRes;
@@ -918,10 +924,12 @@ export class AppHandle {
       ? await runInput()
       : await this._runtime._withForegroundRestore({ ...opts, targetPid: this.pid, targetWindowId: windowId }, runInput);
 
-    const usedPid = strictBg || res?.delivery === "pid";
+    const usedSkyLight = res?.delivery === "skylight-pid";
+    const usedUiaPoint = res?.delivery === "uia-point";
+    const usedPid = strictBg || isPidDelivery(res?.delivery);
     const method = IS_WINDOWS
-      ? (usedPid ? "postmessage-pid" : "sendinput")
-      : (usedPid ? "cgevent-postToPid" : "cgevent");
+      ? (usedUiaPoint ? "uia-point-bg" : (usedPid ? "postmessage-pid" : "sendinput"))
+      : (usedSkyLight ? "skylight-bg" : (usedPid ? "cgevent-postToPid" : "cgevent"));
     appendHistory({ app: this.name, action: "click", x: pt.x, y: pt.y, button, count, method, ms: Date.now() - t0, ok: res.ok });
     if (!res.ok) throw new Error(res.error || "Click failed");
     return { ...res, method };
@@ -939,7 +947,8 @@ export class AppHandle {
     this._assertAllowed();
     this._runtime._checkCancel();
     const strictBg = resolveStrictBackground(opts, this._runtime._mode);
-    const windowId = opts.windowId ?? this._lastWindowId ?? undefined;
+    const explicitWindowId = opts.windowId;
+    const windowId = explicitWindowId ?? this._lastWindowId ?? undefined;
     const pt = await this._resolveCoords({ x, y }, Boolean(opts.relative));
     await glideCursor(pt.x, pt.y, `Moving in ${this.name}`, { pid: this.pid, windowId });
     const runInput = async () => {
@@ -949,10 +958,10 @@ export class AppHandle {
         y: pt.y,
         delivery: strictBg ? "pid" : "hid",
         pid: this.pid,
-        windowId,
+        ...(explicitWindowId !== undefined ? { windowId: explicitWindowId } : (this._lastWindowId !== undefined ? { windowIdHint: this._lastWindowId } : {})),
         guardForeground: this._runtime._restoreDepth === 0
       });
-      if (!strictBg && inputRes?.delivery !== "pid") {
+      if (!strictBg && !isPidDelivery(inputRes?.delivery)) {
         this._runtime._markPhysicalCursorMoved();
       }
       return inputRes;
@@ -969,7 +978,8 @@ export class AppHandle {
     this._assertAllowed();
     this._runtime._checkCancel();
     const strictBg = resolveStrictBackground(opts, this._runtime._mode);
-    const windowId = opts.windowId ?? this._lastWindowId ?? undefined;
+    const explicitWindowId = opts.windowId;
+    const windowId = explicitWindowId ?? this._lastWindowId ?? undefined;
     const p1 = await this._resolveCoords(from, Boolean(opts.relative));
     const p2 = await this._resolveCoords(to, Boolean(opts.relative));
     const runInput = async () => {
@@ -987,10 +997,10 @@ export class AppHandle {
         durationMs: opts.durationMs ?? 260,
         delivery: strictBg ? "pid" : "hid",
         pid: this.pid,
-        windowId,
+        ...(explicitWindowId !== undefined ? { windowId: explicitWindowId } : (this._lastWindowId !== undefined ? { windowIdHint: this._lastWindowId } : {})),
         guardForeground: this._runtime._restoreDepth === 0
       });
-      if (!strictBg && r?.delivery !== "pid") {
+      if (!strictBg && !isPidDelivery(r?.delivery)) {
         this._runtime._markPhysicalCursorMoved();
       }
       await glideCursor(p2.x, p2.y, `Dragging in ${this.name}`, { pid: this.pid, windowId });
@@ -1007,7 +1017,8 @@ export class AppHandle {
     this._assertAllowed();
     this._runtime._checkCancel();
     const strictBg = resolveStrictBackground(opts, this._runtime._mode);
-    const windowId = opts.windowId ?? this._lastWindowId ?? undefined;
+    const explicitWindowId = opts.windowId;
+    const windowId = explicitWindowId ?? this._lastWindowId ?? undefined;
     let pt = null;
     if (opts.at) {
       pt = await this._resolveCoords(opts.at, Boolean(opts.relative));
@@ -1033,10 +1044,10 @@ export class AppHandle {
         unit: opts.unit || "pixel",
         delivery: strictBg ? "pid" : "hid",
         pid: this.pid,
-        windowId,
+        ...(explicitWindowId !== undefined ? { windowId: explicitWindowId } : (this._lastWindowId !== undefined ? { windowIdHint: this._lastWindowId } : {})),
         guardForeground: this._runtime._restoreDepth === 0
       });
-      if (!strictBg && inputRes?.delivery !== "pid") {
+      if (!strictBg && !isPidDelivery(inputRes?.delivery)) {
         this._runtime._markPhysicalCursorMoved();
       }
       return inputRes;
@@ -1139,8 +1150,9 @@ export class AppHandle {
             if (opts.submit) {
               await callHelper("input", { op: "key", key: "enter", ...targetPayload });
             }
-            const usedPid = strictBg || pasteRes?.delivery === "pid";
-            const method = usedPid ? (IS_WINDOWS ? "paste-pid" : "paste-postToPid") : "paste";
+            const usedSkyLight = pasteRes?.delivery === "skylight-pid";
+            const usedPid = strictBg || isPidDelivery(pasteRes?.delivery);
+            const method = usedPid ? (IS_WINDOWS ? "paste-pid" : (usedSkyLight ? "paste-skylight-bg" : "paste-postToPid")) : "paste";
             appendHistory({ app: this.name, action: "type", length: str.length, submit: Boolean(opts.submit), method, ms: Date.now() - t0, ok: pasteRes.ok });
             if (!pasteRes.ok) throw new Error(pasteRes.error || "Paste failed");
             return { ...pasteRes, method, length: str.length };
@@ -1150,15 +1162,25 @@ export class AppHandle {
         });
       }
 
-      const res = await callHelper("input", { op: "type", text: str, delayMs: opts.delayMs ?? 8, ...targetPayload });
-      if (opts.submit) {
+      // On macOS strict background mode, pass submit:true into the single helper call so typing + Enter share one SkyLight activation scope
+      const inlineSubmit = !IS_WINDOWS && strictBg && Boolean(opts.submit);
+      const res = await callHelper("input", {
+        op: "type",
+        text: str,
+        delayMs: opts.delayMs ?? 8,
+        ...(inlineSubmit ? { submit: true } : {}),
+        ...(opts.keepActive ? { keepActive: true } : {}),
+        ...targetPayload
+      });
+      if (opts.submit && !inlineSubmit) {
         await this._runtime.sleep(40);
         await callHelper("input", { op: "key", key: "enter", ...targetPayload });
       }
-      const usedPid = strictBg || res?.delivery === "pid";
+      const usedSkyLight = res?.delivery === "skylight-pid";
+      const usedPid = strictBg || isPidDelivery(res?.delivery);
       const method = IS_WINDOWS
         ? (usedPid ? "postmessage-pid" : "sendinput")
-        : (usedPid ? "cgevent-postToPid" : "cgevent");
+        : (usedSkyLight ? "skylight-bg" : (usedPid ? "cgevent-postToPid" : "cgevent"));
       appendHistory({ app: this.name, action: "type", length: str.length, submit: Boolean(opts.submit), method, ms: Date.now() - t0, ok: res.ok });
       if (!res.ok) throw new Error(res.error || "Type failed");
       return { ...res, method };
@@ -1510,6 +1532,52 @@ export class AppHandle {
         }
         if (check1.overwritePrompt) {
           return { closed: false, overwritePrompt: true, method: "ax-background", button: cleanDialogLabel(btn.title || ""), latest: check1.latest };
+        }
+      }
+
+      // Attempt 1.5 (macOS): Re-verify dialog & button geometry live before attempting SkyLight background pixel click
+      if (!IS_WINDOWS && btn?.frame && btn.frame.width > 2 && btn.frame.height > 2) {
+        const pre15 = await this.getNativeDialog();
+        if (!pre15.open) {
+          return { closed: true, method: "ax-background", button: cleanDialogLabel(btn.title || ""), latest: pre15 };
+        }
+        const preDlg = pickActiveDialog(pre15);
+        if (!ignoreOverwritePrompt && dialogLooksOverwritePrompt(preDlg)) {
+          return { closed: false, overwritePrompt: true, method: "ax-background", button: cleanDialogLabel(btn.title || ""), latest: pre15 };
+        }
+        const preBtn = preDlg ? pickDialogButton(preDlg.buttons || [], targetAction, preDlg) : null;
+        const sameDialog = Boolean(preDlg && dialogSignature(preDlg) === origSig);
+        const sameFrame = Boolean(
+          preBtn?.frame &&
+          preBtn.enabled !== false &&
+          Math.abs(preBtn.frame.x - btn.frame.x) < 2 &&
+          Math.abs(preBtn.frame.y - btn.frame.y) < 2
+        );
+        const clickPid = preBtn?.elementPid || dlgPid;
+        const ownerMatches = !preBtn?.elementPid || preBtn.elementPid === dlgPid;
+        if (sameDialog && sameFrame && ownerMatches) {
+          const bx = Math.round((preBtn.frame.x + preBtn.frame.width / 2) * 10) / 10;
+          const by = Math.round((preBtn.frame.y + preBtn.frame.height / 2) * 10) / 10;
+          const slRes = await callHelper("input", {
+            op: "click",
+            x: bx,
+            y: by,
+            button: "left",
+            count: 1,
+            modifiers: [],
+            delivery: "pid",
+            pid: clickPid,
+            ...(preDlg.windowId ? { windowId: preDlg.windowId } : {}),
+            guardForeground: this._runtime._restoreDepth === 0
+          }).catch(() => null);
+          const check15 = await waitClosedOrChanged(countThreshold, 650, { ignoreOverwritePrompt });
+          const m15 = slRes?.delivery === "skylight-pid" ? "skylight-bg" : "cgevent-postToPid";
+          if (check15.closed) {
+            return { closed: true, method: m15, button: cleanDialogLabel(preBtn.title || ""), latest: check15.latest };
+          }
+          if (check15.overwritePrompt) {
+            return { closed: false, overwritePrompt: true, method: m15, button: cleanDialogLabel(preBtn.title || ""), latest: check15.latest };
+          }
         }
       }
 

@@ -87,6 +87,14 @@ namespace WinCuaHelper
         [DllImport("user32.dll")]
         public static extern bool IsWindowEnabled(IntPtr hWnd);
 
+        [DllImport("user32.dll")]
+        public static extern IntPtr GetAncestor(IntPtr hWnd, uint gaFlags);
+
+        [DllImport("user32.dll")]
+        public static extern IntPtr WindowFromPoint(POINT point);
+
+        public const uint GA_ROOT = 2;
+
         [DllImport("user32.dll", EntryPoint = "GetWindowLong")]
         private static extern int GetWindowLong32(IntPtr hWnd, int nIndex);
 
@@ -1356,6 +1364,7 @@ namespace WinCuaHelper
             res["displays"] = displays;
             res["apps"] = apps;
             res["windowCount"] = windows.Count;
+            res["uiaPointClickEnabled"] = IsUiaPointClickEnabled();
             EmitJson(res);
         }
 
@@ -3099,10 +3108,48 @@ namespace WinCuaHelper
 
         private static WindowRecord SelectWindowForInput(int pid, long? windowId, double? x, double? y)
         {
+            return SelectWindowForInput(pid, windowId, null, x, y);
+        }
+
+        private static WindowRecord SelectWindowForInput(int pid, long? windowId, long? windowIdHint, double? x, double? y)
+        {
             if (windowId.HasValue && windowId.Value != 0)
             {
                 var explicitWin = SelectWindow(pid, null, null, windowId);
-                if (explicitWin != null) return explicitWin;
+                if (explicitWin == null) return null;
+                if (x.HasValue && y.HasValue)
+                {
+                    int ix = (int)Math.Round(x.Value);
+                    int iy = (int)Math.Round(y.Value);
+                    if (ix < explicitWin.Rect.Left || ix > explicitWin.Rect.Right || iy < explicitWin.Rect.Top || iy > explicitWin.Rect.Bottom)
+                    {
+                        return null;
+                    }
+                }
+                return explicitWin;
+            }
+            if (windowIdHint.HasValue && windowIdHint.Value != 0)
+            {
+                var hintWin = SelectWindow(pid, null, null, windowIdHint);
+                if (hintWin != null)
+                {
+                    if (!x.HasValue || !y.HasValue) return hintWin;
+                    int ix = (int)Math.Round(x.Value);
+                    int iy = (int)Math.Round(y.Value);
+                    if (ix >= hintWin.Rect.Left && ix <= hintWin.Rect.Right && iy >= hintWin.Rect.Top && iy <= hintWin.Rect.Bottom)
+                    {
+                        var pt = new NativeMethods.POINT { X = ix, Y = iy };
+                        IntPtr atPt = NativeMethods.WindowFromPoint(pt);
+                        IntPtr top = (atPt != IntPtr.Zero) ? NativeMethods.GetAncestor(atPt, NativeMethods.GA_ROOT) : IntPtr.Zero;
+                        uint topPid = 0;
+                        if (top != IntPtr.Zero) NativeMethods.GetWindowThreadProcessId(top, out topPid);
+                        if (top == hintWin.Hwnd || topPid != (uint)pid)
+                        {
+                            return hintWin;
+                        }
+                        // Another top-level window of the same PID (e.g., popup/menu) is above hintWin at (ix, iy) -> fall through to point selection
+                    }
+                }
             }
             if (x.HasValue && y.HasValue)
             {
@@ -3247,9 +3294,312 @@ namespace WinCuaHelper
             }
         }
 
-        private static void PostBackgroundClick(int pid, double x, double y, string button, int count, List<ushort> mods, long? windowId)
+        private static bool IsUiaPointClickEnabled()
         {
-            var win = SelectWindowForInput(pid, windowId, x, y);
+            string env = Environment.GetEnvironmentVariable("CUA_REPL_WIN_UIA_POINT_CLICK");
+            if (string.IsNullOrEmpty(env)) return true;
+            string low = env.Trim().ToLowerInvariant();
+            return low != "0" && low != "false" && low != "off";
+        }
+
+        private static bool IsClickablePointControlType(string ctrlName)
+        {
+            if (string.IsNullOrEmpty(ctrlName)) return false;
+            return ctrlName == "Button" ||
+                   ctrlName == "Hyperlink" ||
+                   ctrlName == "MenuItem" ||
+                   ctrlName == "TabItem" ||
+                   ctrlName == "CheckBox" ||
+                   ctrlName == "RadioButton" ||
+                   ctrlName == "ListItem" ||
+                   ctrlName == "TreeItem" ||
+                   ctrlName == "SplitButton" ||
+                   ctrlName == "ComboBox" ||
+                   ctrlName == "DataItem";
+        }
+
+        private static bool IsElementInsideHwnd(AutomationElement el, IntPtr rootHwnd)
+        {
+            if (el == null || rootHwnd == IntPtr.Zero) return false;
+            try
+            {
+                AutomationElement cur = el;
+                for (int i = 0; i < 32 && cur != null; i++)
+                {
+                    int nh = 0;
+                    try { nh = cur.Current.NativeWindowHandle; } catch { }
+                    if (nh != 0)
+                    {
+                        IntPtr h = new IntPtr(nh);
+                        if (h == rootHwnd || NativeMethods.GetAncestor(h, NativeMethods.GA_ROOT) == rootHwnd)
+                        {
+                            return true;
+                        }
+                        return false;
+                    }
+                    cur = TreeWalker.ControlViewWalker.GetParent(cur);
+                }
+            }
+            catch { }
+            return false;
+        }
+
+        private static bool TryInvokeUiaControl(AutomationElement el, string ctrlName, out string performed)
+        {
+            performed = null;
+            if (el == null) return false;
+            try
+            {
+                if (!el.Current.IsEnabled) return false;
+                if (el.Current.IsOffscreen) return false;
+            }
+            catch { return false; }
+
+            // Order patterns by control semantics; never call SetFocus() so the window is not raised
+            if (ctrlName == "CheckBox")
+            {
+                if (TryPatternToggle(el, out performed)) return true;
+                if (TryPatternInvoke(el, out performed)) return true;
+                return false;
+            }
+            if (ctrlName == "RadioButton" || ctrlName == "TabItem")
+            {
+                if (TryPatternSelect(el, out performed)) return true;
+                if (TryPatternInvoke(el, out performed)) return true;
+                return false;
+            }
+            if (ctrlName == "ComboBox")
+            {
+                if (TryPatternExpandCollapse(el, out performed)) return true;
+                if (TryPatternInvoke(el, out performed)) return true;
+                return false;
+            }
+            if (ctrlName == "SplitButton") return false; // Preserve split drop-down vs primary area via coordinate PostMessage
+            if (ctrlName == "ListItem" || ctrlName == "DataItem" || ctrlName == "TreeItem")
+            {
+                object tp;
+                if (el.TryGetCurrentPattern(TogglePattern.Pattern, out tp)) return false;
+                return TryPatternSelect(el, out performed);
+            }
+            if (TryPatternInvoke(el, out performed)) return true;
+            if (TryPatternToggle(el, out performed)) return true;
+            if (TryPatternSelect(el, out performed)) return true;
+            if (TryPatternExpandCollapse(el, out performed)) return true;
+            return false;
+        }
+
+        private static bool TryPatternInvoke(AutomationElement el, out string performed)
+        {
+            performed = null;
+            object pat;
+            if (el.TryGetCurrentPattern(InvokePattern.Pattern, out pat))
+            {
+                try { ((InvokePattern)pat).Invoke(); performed = "Invoke"; return true; }
+                catch (InvalidOperationException) { }
+                catch (Exception) { performed = "Invoke:unconfirmed"; return true; }
+            }
+            return false;
+        }
+
+        private static bool TryPatternToggle(AutomationElement el, out string performed)
+        {
+            performed = null;
+            object pat;
+            if (el.TryGetCurrentPattern(TogglePattern.Pattern, out pat))
+            {
+                try { ((TogglePattern)pat).Toggle(); performed = "Toggle"; return true; }
+                catch (InvalidOperationException) { }
+                catch (Exception) { performed = "Toggle:unconfirmed"; return true; }
+            }
+            return false;
+        }
+
+        private static bool TryPatternSelect(AutomationElement el, out string performed)
+        {
+            performed = null;
+            object pat;
+            if (el.TryGetCurrentPattern(SelectionItemPattern.Pattern, out pat))
+            {
+                try { ((SelectionItemPattern)pat).Select(); performed = "Select"; return true; }
+                catch (InvalidOperationException) { }
+                catch (Exception) { performed = "Select:unconfirmed"; return true; }
+            }
+            return false;
+        }
+
+        private static bool TryPatternExpandCollapse(AutomationElement el, out string performed)
+        {
+            performed = null;
+            object pat;
+            if (el.TryGetCurrentPattern(ExpandCollapsePattern.Pattern, out pat))
+            {
+                try
+                {
+                    var ec = (ExpandCollapsePattern)pat;
+                    if (ec.Current.ExpandCollapseState == ExpandCollapseState.Collapsed) ec.Expand();
+                    else ec.Collapse();
+                    performed = "ExpandCollapse";
+                    return true;
+                }
+                catch (InvalidOperationException) { }
+                catch (Exception) { performed = "ExpandCollapse:unconfirmed"; return true; }
+            }
+            return false;
+        }
+
+        private static bool RectContainsPoint(System.Windows.Rect r, double x, double y)
+        {
+            if (r.IsEmpty || double.IsNaN(r.Width) || double.IsNaN(r.Height) || r.Width <= 0 || r.Height <= 0) return false;
+            return x >= r.Left && x <= r.Right && y >= r.Top && y <= r.Bottom;
+        }
+
+        private static string GetControlTypeShortName(ControlType ct)
+        {
+            if (ct == null) return "";
+            string prog = ct.ProgrammaticName ?? "";
+            int dot = prog.LastIndexOf('.');
+            return dot >= 0 ? prog.Substring(dot + 1) : prog;
+        }
+
+        /// <summary>
+        /// Attempts to convert a background left single-click at screen coordinates (x, y)
+        /// into a direct UIA Invoke/Toggle/Select/ExpandCollapse pattern call without raising the window
+        /// or moving the cursor. Works across Win32, WPF, UWP, and WinUI3 on all Windows editions.
+        /// </summary>
+        private static bool TryUiaPointClick(int pid, double x, double y, long? windowId, long? windowIdHint, out string performed, out string controlType)
+        {
+            performed = null;
+            controlType = null;
+            if (!IsUiaPointClickEnabled()) return false;
+
+            var win = SelectWindowForInput(pid, windowId, windowIdHint, x, y);
+            if (win == null || win.Hwnd == IntPtr.Zero) return false;
+            if (!NativeMethods.IsWindowEnabled(win.Hwnd)) return false; // Blocked by modal dialog
+
+            // Step A (Fast path for unoccluded windows): AutomationElement.FromPoint verified against target PID & HWND
+            try
+            {
+                AutomationElement hit = AutomationElement.FromPoint(new System.Windows.Point(x, y));
+                if (hit != null && hit.Current.ProcessId == pid && IsElementInsideHwnd(hit, win.Hwnd))
+                {
+                    AutomationElement cur = hit;
+                    for (int climb = 0; climb < 4 && cur != null; climb++)
+                    {
+                        string cname = GetControlTypeShortName(cur.Current.ControlType);
+                        if (IsClickablePointControlType(cname))
+                        {
+                            System.Windows.Rect br = cur.Current.BoundingRectangle;
+                            if (RectContainsPoint(br, x, y))
+                            {
+                                string perf;
+                                if (TryInvokeUiaControl(cur, cname, out perf))
+                                {
+                                    performed = perf;
+                                    controlType = cname;
+                                    return true;
+                                }
+                            }
+                            break;
+                        }
+                        if (cname == "Edit" || cname == "Document" || cname == "Window") break;
+                        cur = TreeWalker.ControlViewWalker.GetParent(cur);
+                    }
+                    // Unoccluded window matched this PID/HWND, but target is non-UIA-clickable (e.g. Edit/canvas/web body) -> fall back to PostMessage
+                    return false;
+                }
+            }
+            catch { }
+
+            // Step B (Occluded background window path): BFS inside target HWND's UIA tree with BoundingRectangle pruning
+            try
+            {
+                AutomationElement root = AutomationElement.FromHandle(win.Hwnd);
+                if (root == null) return false;
+
+                var sw = Stopwatch.StartNew();
+                const long budgetMs = 180;
+                const int maxVisited = 220;
+                var queue = new Queue<AutomationElement>();
+                queue.Enqueue(root);
+
+                AutomationElement bestEl = null;
+                string bestType = null;
+                double bestArea = double.MaxValue;
+                int visited = 0;
+
+                while (queue.Count > 0 && visited < maxVisited && sw.ElapsedMilliseconds < budgetMs)
+                {
+                    AutomationElement cur = queue.Dequeue();
+                    visited++;
+
+                    string cname = "";
+                    System.Windows.Rect br = System.Windows.Rect.Empty;
+                    bool enabled = true;
+                    bool offscreen = false;
+                    try
+                    {
+                        cname = GetControlTypeShortName(cur.Current.ControlType);
+                        br = cur.Current.BoundingRectangle;
+                        enabled = cur.Current.IsEnabled;
+                        offscreen = cur.Current.IsOffscreen;
+                    }
+                    catch { continue; }
+
+                    bool hasValidRect = !br.IsEmpty && !double.IsNaN(br.Width) && !double.IsNaN(br.Height) && br.Width > 0 && br.Height > 0;
+                    bool containsPt = hasValidRect && RectContainsPoint(br, x, y);
+
+                    // Prune subtrees whose valid container bounds do not contain (x, y) (except root/Window/Menu/Tab)
+                    if (visited > 1 && hasValidRect && !containsPt &&
+                        cname != "Window" && cname != "Menu" && cname != "MenuBar" && cname != "Tab")
+                    {
+                        continue;
+                    }
+
+                    if (containsPt && !offscreen)
+                    {
+                        bool clickable = IsClickablePointControlType(cname);
+                        bool blocker = cname == "Edit" || cname == "Document" || (clickable && !enabled);
+                        double area = br.Width * br.Height;
+                        if ((clickable || blocker) && area <= bestArea)
+                        {
+                            bestArea = area;
+                            bestEl = blocker ? null : cur;
+                            bestType = blocker ? null : cname;
+                        }
+                    }
+
+                    // Do not descend into large document/web trees when looking for native UI controls
+                    if (cname == "Document") continue;
+
+                    var children = GetUiaChildren(cur);
+                    for (int i = 0; i < children.Count; i++)
+                    {
+                        queue.Enqueue(children[i]);
+                    }
+                }
+
+                // Refuse to invoke an ancestor when BFS stopped early before inspecting deeper descendants
+                if (queue.Count > 0) return false;
+
+                if (bestEl != null)
+                {
+                    string perf;
+                    if (TryInvokeUiaControl(bestEl, bestType, out perf))
+                    {
+                        performed = perf;
+                        controlType = bestType;
+                        return true;
+                    }
+                }
+            }
+            catch { }
+
+            return false;
+        }
+
+        private static void PostBackgroundClick(int pid, double x, double y, string button, int count, List<ushort> mods, long? windowId, long? windowIdHint = null)
+        {
+            var win = SelectWindowForInput(pid, windowId, windowIdHint, x, y);
             if (win == null) EmitError("Target window not found for background click", "ERR_NOT_FOUND");
             int ix = (int)Math.Round(x);
             int iy = (int)Math.Round(y);
@@ -3339,6 +3689,7 @@ namespace WinCuaHelper
             string delivery = GetString(req, "delivery", "pid");
             int? reqPid = GetNullableInt(req, "pid");
             long? reqWindowId = GetNullableLong(req, "windowId");
+            long? reqWindowIdHint = GetNullableLong(req, "windowIdHint");
             int? targetPid = (delivery == "pid") ? reqPid : null;
             bool isPidMode = targetPid.HasValue && targetPid.Value > 0;
             bool guardFg = GetBool(req, "guardForeground", true);
@@ -3358,16 +3709,14 @@ namespace WinCuaHelper
                     }
                     if (isPidMode || usedFallback)
                     {
-                        var win = SelectWindowForInput(reqPid.Value, reqWindowId, x, y);
-                        if (win != null)
-                        {
-                            int ix = (int)Math.Round(x.Value);
-                            int iy = (int)Math.Round(y.Value);
-                            IntPtr target = FindDeepestChildAtPoint(win.Hwnd, ix, iy);
-                            var pt = new NativeMethods.POINT { X = ix, Y = iy };
-                            NativeMethods.ScreenToClient(target, ref pt);
-                            NativeMethods.PostMessage(target, NativeMethods.WM_MOUSEMOVE, IntPtr.Zero, MakeLParam(pt.X, pt.Y));
-                        }
+                        var win = SelectWindowForInput(reqPid.Value, reqWindowId, reqWindowIdHint, x, y);
+                        if (win == null) EmitError("Target window not found or point outside window", "ERR_NOT_FOUND");
+                        int ix = (int)Math.Round(x.Value);
+                        int iy = (int)Math.Round(y.Value);
+                        IntPtr target = FindDeepestChildAtPoint(win.Hwnd, ix, iy);
+                        var pt = new NativeMethods.POINT { X = ix, Y = iy };
+                        NativeMethods.ScreenToClient(target, ref pt);
+                        NativeMethods.PostMessage(target, NativeMethods.WM_MOUSEMOVE, IntPtr.Zero, MakeLParam(pt.X, pt.Y));
                     }
                     EmitJson(new Dictionary<string, object>
                     {
@@ -3386,10 +3735,21 @@ namespace WinCuaHelper
                     int count = Math.Max(1, Math.Min(3, GetInt(req, "count", 1)));
                     var mods = ParseModifiers(GetStringList(req, "modifiers"));
                     bool usedFallback = false;
+                    bool usedUiaPoint = false;
+                    string uiaPerformed = null;
+                    string uiaControlType = null;
+                    bool allowUiaPoint = GetBool(req, "uiaPoint", true) && button == "left" && count == 1 && mods.Count == 0;
 
                     if (isPidMode)
                     {
-                        PostBackgroundClick(targetPid.Value, x.Value, y.Value, button, count, mods, reqWindowId);
+                        if (allowUiaPoint && TryUiaPointClick(targetPid.Value, x.Value, y.Value, reqWindowId, reqWindowIdHint, out uiaPerformed, out uiaControlType))
+                        {
+                            usedUiaPoint = true;
+                        }
+                        else
+                        {
+                            PostBackgroundClick(targetPid.Value, x.Value, y.Value, button, count, mods, reqWindowId, reqWindowIdHint);
+                        }
                     }
                     else
                     {
@@ -3403,7 +3763,14 @@ namespace WinCuaHelper
                         if (!moved && reqPid.HasValue && reqPid.Value > 0)
                         {
                             usedFallback = true;
-                            PostBackgroundClick(reqPid.Value, x.Value, y.Value, button, count, mods, reqWindowId);
+                            if (allowUiaPoint && TryUiaPointClick(reqPid.Value, x.Value, y.Value, reqWindowId, reqWindowIdHint, out uiaPerformed, out uiaControlType))
+                            {
+                                usedUiaPoint = true;
+                            }
+                            else
+                            {
+                                PostBackgroundClick(reqPid.Value, x.Value, y.Value, button, count, mods, reqWindowId, reqWindowIdHint);
+                            }
                         }
                         else
                         {
@@ -3420,16 +3787,30 @@ namespace WinCuaHelper
                             if (!sentOk && reqPid.HasValue && reqPid.Value > 0)
                             {
                                 usedFallback = true;
-                                PostBackgroundClick(reqPid.Value, x.Value, y.Value, button, count, mods, reqWindowId);
+                                if (allowUiaPoint && TryUiaPointClick(reqPid.Value, x.Value, y.Value, reqWindowId, reqWindowIdHint, out uiaPerformed, out uiaControlType))
+                                {
+                                    usedUiaPoint = true;
+                                }
+                                else
+                                {
+                                    PostBackgroundClick(reqPid.Value, x.Value, y.Value, button, count, mods, reqWindowId, reqWindowIdHint);
+                                }
                             }
                         }
                     }
 
-                    EmitInputResult(new Dictionary<string, object>
+                    var clickOut = new Dictionary<string, object>
                     {
                         { "ok", true }, { "op", op }, { "x", x.Value }, { "y", y.Value },
-                        { "button", button }, { "count", count }, { "delivery", (isPidMode || usedFallback) ? "pid" : "hid" }
-                    }, prevFg, targetPid, isPidMode);
+                        { "button", button }, { "count", count },
+                        { "delivery", usedUiaPoint ? "uia-point" : ((isPidMode || usedFallback) ? "pid" : "hid") }
+                    };
+                    if (usedUiaPoint)
+                    {
+                        clickOut["uiaAction"] = uiaPerformed;
+                        clickOut["uiaControlType"] = uiaControlType;
+                    }
+                    EmitInputResult(clickOut, prevFg, targetPid, isPidMode);
                     break;
                 }
 
@@ -3478,7 +3859,7 @@ namespace WinCuaHelper
 
                     if (isPidMode || usedFallback)
                     {
-                        var win = SelectWindowForInput(reqPid.Value, reqWindowId, fx, fy);
+                        var win = SelectWindowForInput(reqPid.Value, reqWindowId, reqWindowIdHint, fx, fy);
                         if (win == null) EmitError("Target window not found for background drag", "ERR_NOT_FOUND");
                         IntPtr target = FindDeepestChildAtPoint(win.Hwnd, (int)Math.Round(fx.Value), (int)Math.Round(fy.Value));
                         var pStart = new NativeMethods.POINT { X = (int)fx.Value, Y = (int)fy.Value };
@@ -3528,20 +3909,18 @@ namespace WinCuaHelper
 
                     if (isPidMode || usedFallback)
                     {
-                        var win = SelectWindowForInput(reqPid.Value, reqWindowId, x, y);
-                        if (win != null)
+                        var win = SelectWindowForInput(reqPid.Value, reqWindowId, reqWindowIdHint, x, y);
+                        if (win == null) EmitError("Target window not found or point outside window", "ERR_NOT_FOUND");
+                        int sx = x.HasValue ? (int)Math.Round(x.Value) : (win.Rect.Left + win.Rect.Right) / 2;
+                        int sy = y.HasValue ? (int)Math.Round(y.Value) : (win.Rect.Top + win.Rect.Bottom) / 2;
+                        IntPtr target = FindDeepestChildAtPoint(win.Hwnd, sx, sy);
+                        if (deltaY != 0)
                         {
-                            int sx = x.HasValue ? (int)Math.Round(x.Value) : (win.Rect.Left + win.Rect.Right) / 2;
-                            int sy = y.HasValue ? (int)Math.Round(y.Value) : (win.Rect.Top + win.Rect.Bottom) / 2;
-                            IntPtr target = FindDeepestChildAtPoint(win.Hwnd, sx, sy);
-                            if (deltaY != 0)
-                            {
-                                NativeMethods.PostMessage(target, NativeMethods.WM_MOUSEWHEEL, MakeLParam(0, deltaY), MakeLParam(sx, sy));
-                            }
-                            if (deltaX != 0)
-                            {
-                                NativeMethods.PostMessage(target, NativeMethods.WM_MOUSEHWHEEL, MakeLParam(0, deltaX), MakeLParam(sx, sy));
-                            }
+                            NativeMethods.PostMessage(target, NativeMethods.WM_MOUSEWHEEL, MakeLParam(0, deltaY), MakeLParam(sx, sy));
+                        }
+                        if (deltaX != 0)
+                        {
+                            NativeMethods.PostMessage(target, NativeMethods.WM_MOUSEHWHEEL, MakeLParam(0, deltaX), MakeLParam(sx, sy));
                         }
                     }
 

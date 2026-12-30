@@ -1226,12 +1226,14 @@ export class TabHandle {
     }
   }
 
-  async focus() {
+  async focus(opts = {}) {
     this._runtime._checkCancel();
-    this._assertForegroundAllowed("tab.focus()");
+    const allowFg = Boolean(this._runtime?._mode?.allowForeground);
+    const focusWindow = opts.focusWindow ?? allowFg;
+    this._assertForegroundAllowed(focusWindow ? "tab.focus()" : "tab.focus({ focusWindow: false })");
     if (this.backend === "extension" && this._extClient) {
-      await this._extClient.sendRpc("activateTab", { tabId: this.tabId, focusWindow: true }, 5000);
-      return { ok: true, id: this.id, backend: "extension" };
+      await this._extClient.sendRpc("activateTab", { tabId: this.tabId, focusWindow }, 5000);
+      return { ok: true, id: this.id, backend: "extension", focusWindow };
     }
     if (this.backend === "cdp") {
       if (this._cdpClient) {

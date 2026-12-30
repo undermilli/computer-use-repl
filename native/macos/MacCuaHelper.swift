@@ -458,7 +458,9 @@ func cmdState(_ req: [String: Any]) {
         "mouse": mouseTopLeft,
         "displays": displays,
         "apps": apps,
-        "windowCount": allWindows.count
+        "windowCount": allWindows.count,
+        "skylightAvailable": SkyLightBridge.shared.isAvailable,
+        "skylightEnabled": SkyLightBridge.shared.isEnabled
     ])
 }
 
@@ -543,6 +545,9 @@ func cmdDialogState(_ req: [String: Any]) {
             let enabled = extractBool(batch?[kAXEnabledAttribute]) ?? true
             let frame = extractFrame(batch?[kAXPositionAttribute], batch?[kAXSizeAttribute])
 
+            var elPid: pid_t = 0
+            let hasElPid = (AXUIElementGetPid(cur.el, &elPid) == .success && elPid > 0)
+
             if role == "AXButton" {
                 let isDef: Bool = {
                     if let d = defaultBtnRef, CFEqual(d, cur.el) { return true }
@@ -554,6 +559,7 @@ func cmdDialogState(_ req: [String: Any]) {
                     "isDefault": isDef,
                     "path": cur.path
                 ]
+                if hasElPid { b["elementPid"] = Int(elPid) }
                 if let desc = desc { b["description"] = desc }
                 if let identifier = identifier { b["identifier"] = identifier }
                 if let frame = frame { b["frame"] = frame }
@@ -566,6 +572,7 @@ func cmdDialogState(_ req: [String: Any]) {
                     "enabled": enabled,
                     "path": cur.path
                 ]
+                if hasElPid { tf["elementPid"] = Int(elPid) }
                 if let desc = desc { tf["description"] = desc }
                 if let placeholder = placeholder { tf["placeholder"] = placeholder }
                 if let identifier = identifier { tf["identifier"] = identifier }
@@ -1409,6 +1416,321 @@ func nextMouseEventNumber() -> Int64 {
     return mouseEventSeq
 }
 
+// MARK: - Experimental SkyLight Background Input Bridge (Focus-Without-Raise + SLEventPostToPid)
+
+final class SkyLightBridge {
+    static let shared = SkyLightBridge()
+
+    typealias PostToPidFn = @convention(c) (pid_t, UnsafeMutableRawPointer) -> Void
+    typealias SetWindowLocFn = @convention(c) (UnsafeMutableRawPointer, CGPoint) -> Void
+    typealias SetIntFieldFn = @convention(c) (UnsafeMutableRawPointer, UInt32, Int64) -> Void
+    typealias MainConnIdFn = @convention(c) () -> UInt32
+    typealias GetWindowOwnerFn = @convention(c) (UInt32, UInt32, UnsafeMutablePointer<UInt32>) -> Int32
+    typealias GetConnPsnFn = @convention(c) (UInt32, UnsafeMutableRawPointer) -> Int32
+    typealias PostEventRecordFn = @convention(c) (UnsafeRawPointer, UnsafeRawPointer) -> Int32
+    typealias AxGetWindowFn = @convention(c) (AXUIElement, UnsafeMutablePointer<CGWindowID>) -> AXError
+
+    private let postToPidSym: PostToPidFn?
+    private let setWindowLocSym: SetWindowLocFn?
+    private let setIntFieldSym: SetIntFieldFn?
+    private let mainConnIdSym: MainConnIdFn?
+    private let getWindowOwnerSym: GetWindowOwnerFn?
+    private let getConnPsnSym: GetConnPsnFn?
+    private let postEventRecordSym: PostEventRecordFn?
+    private let axGetWindowSym: AxGetWindowFn?
+
+    private let activeStateLock = NSLock()
+    private var activeCleanupEntry: (pid: pid_t, wid: UInt32, psn: [UInt8])? = nil
+
+    let isEnabled: Bool
+    var isAvailable: Bool {
+        return isEnabled && postToPidSym != nil && setWindowLocSym != nil && setIntFieldSym != nil
+    }
+    var canFocusWithoutRaise: Bool {
+        return isEnabled && mainConnIdSym != nil && getWindowOwnerSym != nil && getConnPsnSym != nil && postEventRecordSym != nil
+    }
+
+    private init() {
+        let env = (ProcessInfo.processInfo.environment["CUA_REPL_SKYLIGHT_BG"] ?? ProcessInfo.processInfo.environment["AGY_CUA_SKYLIGHT_BG"])?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        self.isEnabled = (env != "0" && env != "false" && env != "off")
+
+        let slPath = "/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight"
+        _ = dlopen(slPath, RTLD_LAZY | RTLD_GLOBAL)
+        let rtldDefault = UnsafeMutableRawPointer(bitPattern: -2)
+
+        func load<T>(_ names: [String], as type: T.Type) -> T? {
+            for name in names {
+                if let sym = dlsym(rtldDefault, name) {
+                    return unsafeBitCast(sym, to: T.self)
+                }
+            }
+            return nil
+        }
+
+        self.postToPidSym = load(["SLEventPostToPid"], as: PostToPidFn.self)
+        self.setWindowLocSym = load(["CGEventSetWindowLocation"], as: SetWindowLocFn.self)
+        self.setIntFieldSym = load(["SLEventSetIntegerValueField"], as: SetIntFieldFn.self)
+        self.mainConnIdSym = load(["SLSMainConnectionID", "CGSMainConnectionID"], as: MainConnIdFn.self)
+        self.getWindowOwnerSym = load(["SLSGetWindowOwner", "CGSGetWindowOwner"], as: GetWindowOwnerFn.self)
+        self.getConnPsnSym = load(["SLSGetConnectionPSN"], as: GetConnPsnFn.self)
+        self.postEventRecordSym = load(["SLPSPostEventRecordTo"], as: PostEventRecordFn.self)
+        self.axGetWindowSym = load(["_AXUIElementGetWindow"], as: AxGetWindowFn.self)
+    }
+
+    func focusedWindowId(pid: pid_t) -> UInt32? {
+        guard let getWin = axGetWindowSym else { return nil }
+        let appEl = AXUIElementCreateApplication(pid)
+        var ref: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(appEl, kAXFocusedWindowAttribute as CFString, &ref) == .success,
+              let winRef = ref, CFGetTypeID(winRef) == AXUIElementGetTypeID() else {
+            return nil
+        }
+        var wid: CGWindowID = 0
+        guard getWin(winRef as! AXUIElement, &wid) == .success, wid > 0 else { return nil }
+        return wid
+    }
+
+    private func collectWindows(pid: pid_t, option: CGWindowListOption) -> [(wid: UInt32, bounds: CGRect, onScreen: Bool, layer: Int)] {
+        guard let list = CGWindowListCopyWindowInfo(option, kCGNullWindowID) as? [[String: Any]] else {
+            return []
+        }
+        var out: [(wid: UInt32, bounds: CGRect, onScreen: Bool, layer: Int)] = []
+        for info in list {
+            guard let ownerPid = info[kCGWindowOwnerPID as String] as? Int, pid_t(ownerPid) == pid else { continue }
+            guard let widInt = info[kCGWindowNumber as String] as? Int, widInt > 0 else { continue }
+            guard let bDict = info[kCGWindowBounds as String] as? [String: Any],
+                  let bx = bDict["X"] as? Double, let by = bDict["Y"] as? Double,
+                  let bw = bDict["Width"] as? Double, let bh = bDict["Height"] as? Double,
+                  bw > 10 && bh > 10 else { continue }
+            let layer = (info[kCGWindowLayer as String] as? Int) ?? 0
+            let onScreen = (info[kCGWindowIsOnscreen as String] as? Bool) ?? false
+            out.append((UInt32(widInt), CGRect(x: bx, y: by, width: bw, height: bh), onScreen, layer))
+        }
+        return out
+    }
+
+    /// Resolves the target window strictly without silently falling back to an unrelated window.
+    /// - Explicit `requestedWindowId` must belong to `pid` and (when `screenPoint` is set) contain `screenPoint`.
+    /// - Soft `windowIdHint` (e.g., `_lastWindowId`) is used if it matches `pid` and contains `screenPoint`, otherwise falls through to front-to-back hit-test.
+    /// - For keyboard ops (`screenPoint == nil`), never guesses an arbitrary window; uses explicit ID, hint, or AX focused window.
+    func resolveTargetWindow(
+        pid: pid_t,
+        requestedWindowId: Int?,
+        windowIdHint: Int?,
+        screenPoint: CGPoint?
+    ) -> (wid: UInt32, bounds: CGRect)? {
+        let front = collectWindows(pid: pid, option: [.optionOnScreenOnly, .excludeDesktopElements])
+        let all = collectWindows(pid: pid, option: [.optionAll, .excludeDesktopElements])
+        let menuLayer = Int(CGWindowLevelForKey(.popUpMenuWindow))
+
+        // 1. Open popup/context menu at point always takes precedence over underlying windows
+        if let pt = screenPoint,
+           let menu = front.first(where: { $0.layer == menuLayer && $0.bounds.contains(pt) }) {
+            return (menu.wid, menu.bounds)
+        }
+
+        // 2. Explicit requestedWindowId (strict: must belong to pid and contain point if point given)
+        if let req = requestedWindowId, req > 0 {
+            guard let w = all.first(where: { Int($0.wid) == req }) else { return nil }
+            if let pt = screenPoint, !w.bounds.contains(pt) { return nil }
+            return (w.wid, w.bounds)
+        }
+
+        // 3. Soft windowIdHint (e.g., _lastWindowId): use if valid & contains point
+        if let hint = windowIdHint, hint > 0,
+           let w = all.first(where: { Int($0.wid) == hint }) {
+            if let pt = screenPoint {
+                if w.bounds.contains(pt) { return (w.wid, w.bounds) }
+            } else {
+                return (w.wid, w.bounds)
+            }
+        }
+
+        // 4. Coordinate hit-test in documented front-to-back on-screen order
+        if let pt = screenPoint {
+            return front.first(where: { $0.bounds.contains(pt) }).map { ($0.wid, $0.bounds) }
+        }
+
+        // 5. Keyboard ops without explicit windowId: query AX focused window only (never guess an arbitrary doc window)
+        if let focWid = focusedWindowId(pid: pid),
+           let w = all.first(where: { $0.wid == focWid }) {
+            return (w.wid, w.bounds)
+        }
+        return nil
+    }
+
+    func isChromiumLike(pid: pid_t) -> Bool {
+        guard let app = NSRunningApplication(processIdentifier: pid) else { return false }
+        let bid = (app.bundleIdentifier ?? "").lowercased()
+        let markers = ["chrome", "chromium", "electron", "slack", "discord", "vscode", "cursor", "notion", "brave", "edgemac", "arc", "antigravity", "figma", "linear", "obsidian"]
+        if markers.contains(where: { bid.contains($0) }) { return true }
+        if let fwUrl = app.bundleURL?.appendingPathComponent("Contents/Frameworks") {
+            let fm = FileManager.default
+            if fm.fileExists(atPath: fwUrl.appendingPathComponent("Electron Framework.framework").path) ||
+               fm.fileExists(atPath: fwUrl.appendingPathComponent("Google Chrome Framework.framework").path) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private func psnForWindow(_ wid: UInt32) -> [UInt8]? {
+        guard let mainConnId = mainConnIdSym,
+              let getOwner = getWindowOwnerSym,
+              let getPsn = getConnPsnSym else { return nil }
+        let cid = mainConnId()
+        var ownerConn: UInt32 = 0
+        guard getOwner(cid, wid, &ownerConn) == 0, ownerConn != 0 else { return nil }
+        var psn = [UInt8](repeating: 0, count: 8)
+        let ok = psn.withUnsafeMutableBytes { buf -> Bool in
+            guard let base = buf.baseAddress else { return false }
+            return getPsn(ownerConn, base) == 0
+        }
+        return ok ? psn : nil
+    }
+
+    private func makeEventRecord(wid: UInt32, kind: UInt8) -> [UInt8] {
+        var rec = [UInt8](repeating: 0, count: 0xF8)
+        rec[0x04] = 0xF8
+        rec[0x08] = kind
+        var le = wid.littleEndian
+        withUnsafeBytes(of: &le) { src in
+            for i in 0..<4 { rec[0x3C + i] = src[i] }
+        }
+        return rec
+    }
+
+    private func appActivationRecord(wid: UInt32, activated: Bool) -> [UInt8] {
+        var rec = makeEventRecord(wid: wid, kind: 0x0D)
+        rec[0x8A] = activated ? 0x01 : 0x02
+        return rec
+    }
+
+    private func makeKeyWindowRecords(wid: UInt32) -> [[UInt8]] {
+        return ([0x01, 0x02] as [UInt8]).map { kind in
+            var rec = makeEventRecord(wid: wid, kind: kind)
+            rec[0x3A] = 0x10
+            for i in 0x20..<0x30 { rec[i] = 0xFF }
+            return rec
+        }
+    }
+
+    private func postRecord(psn: [UInt8], record: [UInt8]) -> Bool {
+        guard let postFn = postEventRecordSym else { return false }
+        return psn.withUnsafeBytes { pBuf in
+            record.withUnsafeBytes { rBuf in
+                guard let pBase = pBuf.baseAddress, let rBase = rBuf.baseAddress else { return false }
+                return postFn(pBase, rBase) == 0
+            }
+        }
+    }
+
+    func cleanupOnTermination() {
+        activeStateLock.lock()
+        let entry = activeCleanupEntry
+        activeCleanupEntry = nil
+        activeStateLock.unlock()
+        if let e = entry {
+            if NSWorkspace.shared.frontmostApplication?.processIdentifier != e.pid {
+                _ = postRecord(psn: e.psn, record: appActivationRecord(wid: e.wid, activated: false))
+            }
+        }
+    }
+
+    /// Temporarily makes `pid`/`wid` believe it is AppKit-active and key without raising its window,
+    /// switching Spaces, or sending defocus to the user's current foreground app.
+    func withBackgroundActivation<T>(pid: pid_t, wid: UInt32?, makeKey: Bool, keepActive: Bool = false, body: () -> T) -> T {
+        RunLoop.current.run(until: Date().addingTimeInterval(0.005))
+        let alreadyFront = (NSWorkspace.shared.frontmostApplication?.processIdentifier == pid)
+        var activePsn: [UInt8]? = nil
+        if let w = wid, canFocusWithoutRaise, let psn = psnForWindow(w) {
+            if !alreadyFront {
+                if postRecord(psn: psn, record: appActivationRecord(wid: w, activated: true)) {
+                    activePsn = psn
+                    activeStateLock.lock()
+                    activeCleanupEntry = (pid: pid, wid: w, psn: psn)
+                    activeStateLock.unlock()
+                    if makeKey {
+                        for rec in makeKeyWindowRecords(wid: w) {
+                            _ = postRecord(psn: psn, record: rec)
+                        }
+                    }
+                    usleep(18_000)
+                }
+            } else if makeKey, let currentFocused = focusedWindowId(pid: pid), currentFocused != w {
+                // Already frontmost, but target window differs from current key window: switch in-app key without raising
+                for rec in makeKeyWindowRecords(wid: w) {
+                    _ = postRecord(psn: psn, record: rec)
+                }
+                usleep(12_000)
+            }
+        }
+        defer {
+            activeStateLock.lock()
+            activeCleanupEntry = nil
+            activeStateLock.unlock()
+            if let psn = activePsn, let w = wid, !keepActive {
+                usleep(12_000)
+                RunLoop.current.run(until: Date().addingTimeInterval(0.01))
+                // Re-check live frontmost app so we never deactivate an app that genuinely became frontmost
+                if NSWorkspace.shared.frontmostApplication?.processIdentifier != pid {
+                    _ = postRecord(psn: psn, record: appActivationRecord(wid: w, activated: false))
+                }
+            }
+        }
+        return body()
+    }
+
+    func postMouseEvent(
+        _ event: CGEvent,
+        pid: pid_t,
+        wid: UInt32?,
+        localPoint: CGPoint?,
+        buttonNum: Int64,
+        clickState: Int64,
+        subtype: Int64,
+        gestureId: Int64
+    ) {
+        withExtendedLifetime(event) {
+            let ptr = Unmanaged.passUnretained(event).toOpaque()
+            if let w = wid, let setLoc = setWindowLocSym, let setInt = setIntFieldSym {
+                if let lp = localPoint {
+                    setLoc(ptr, lp)
+                }
+                setInt(ptr, 51, Int64(w))
+                setInt(ptr, 91, Int64(w))
+                setInt(ptr, 92, Int64(w))
+                if event.type != .scrollWheel {
+                    setInt(ptr, 1, clickState)
+                    setInt(ptr, 3, buttonNum)
+                    setInt(ptr, 7, subtype)
+                }
+                setInt(ptr, 58, gestureId)
+            }
+            if let setInt = setIntFieldSym {
+                setInt(ptr, 40, Int64(pid))
+            }
+            if let postFn = postToPidSym {
+                postFn(pid, ptr)
+            } else {
+                event.postToPid(pid)
+            }
+        }
+    }
+
+    func postGenericEvent(_ event: CGEvent, pid: pid_t) {
+        let ptr = Unmanaged.passUnretained(event).toOpaque()
+        if let setInt = setIntFieldSym {
+            setInt(ptr, 40, Int64(pid))
+        }
+        if let postFn = postToPidSym {
+            postFn(pid, ptr)
+        } else {
+            event.postToPid(pid)
+        }
+    }
+}
+
 func makePrivateEventSource() -> CGEventSource? {
     guard let src = CGEventSource(stateID: .privateState) else { return nil }
     src.localEventsSuppressionInterval = 0.0
@@ -1417,7 +1739,11 @@ func makePrivateEventSource() -> CGEventSource? {
 
 func postEvent(_ event: CGEvent, targetPid: pid_t?) {
     if let pid = targetPid, pid > 0 {
-        event.postToPid(pid)
+        if SkyLightBridge.shared.isAvailable {
+            SkyLightBridge.shared.postGenericEvent(event, pid: pid)
+        } else {
+            event.postToPid(pid)
+        }
     } else {
         event.post(tap: .cghidEventTap)
     }
@@ -1515,9 +1841,15 @@ func cmdInput(_ req: [String: Any]) {
     }
     let delivery = (req["delivery"] as? String) ?? "pid"
     let targetPid: pid_t? = (delivery == "pid") ? (req["pid"] as? Int).map { pid_t($0) } : nil
+    let reqWindowId = req["windowId"] as? Int
+    let reqWindowIdHint = req["windowIdHint"] as? Int
+    let keepActive = (req["keepActive"] as? Bool) ?? false
     let guardFg = (req["guardForeground"] as? Bool) ?? true
     let prevFrontPid: pid_t? = (targetPid != nil && guardFg) ? NSWorkspace.shared.frontmostApplication?.processIdentifier : nil
     let src = makePrivateEventSource()
+    let sl = SkyLightBridge.shared
+    let useSkyLight = (targetPid != nil && sl.isAvailable)
+    let deliveryLabel = useSkyLight ? "skylight-pid" : (targetPid != nil ? "pid" : "hid")
 
     switch op {
     case "move":
@@ -1525,10 +1857,25 @@ func cmdInput(_ req: [String: Any]) {
             emitError("Missing x/y", code: "ERR_INVALID_ARGS")
         }
         let pt = CGPoint(x: x, y: y)
+        if useSkyLight, let pid = targetPid {
+            let winInfo = sl.resolveTargetWindow(pid: pid, requestedWindowId: reqWindowId, windowIdHint: reqWindowIdHint, screenPoint: pt)
+            if let reqW = reqWindowId, reqW > 0, winInfo == nil {
+                emitError("Target windowId \(reqW) not found for pid \(pid) or does not contain point", code: "ERR_WINDOW_MISMATCH")
+            }
+            let localPt = winInfo.map { CGPoint(x: x - Double($0.bounds.origin.x), y: y - Double($0.bounds.origin.y)) }
+            let gid = Int64(DispatchTime.now().uptimeNanoseconds & 0x7FFF_FFFF)
+            if let ev = CGEvent(mouseEventSource: src, mouseType: .mouseMoved, mouseCursorPosition: pt, mouseButton: .left) {
+                ev.setIntegerValueField(.mouseEventNumber, value: nextMouseEventNumber())
+                sl.postMouseEvent(ev, pid: pid, wid: winInfo?.wid, localPoint: localPt, buttonNum: 0, clickState: 0, subtype: 0, gestureId: gid)
+            }
+            var out: [String: Any] = ["ok": true, "op": op, "x": x, "y": y, "delivery": deliveryLabel]
+            if let w = winInfo?.wid { out["skylightWindowId"] = Int(w) }
+            emitJSON(out)
+        }
         if let ev = CGEvent(mouseEventSource: src, mouseType: .mouseMoved, mouseCursorPosition: pt, mouseButton: .left) {
             postEvent(ev, targetPid: targetPid)
         }
-        emitJSON(["ok": true, "op": op, "x": x, "y": y, "delivery": targetPid != nil ? "pid" : "hid"])
+        emitJSON(["ok": true, "op": op, "x": x, "y": y, "delivery": deliveryLabel])
 
     case "click":
         guard let x = req["x"] as? Double, let y = req["y"] as? Double else {
@@ -1539,13 +1886,72 @@ func cmdInput(_ req: [String: Any]) {
         let mods = modifierFlags(from: (req["modifiers"] as? [String]) ?? [])
         let pt = CGPoint(x: x, y: y)
 
-        let (downType, upType, btn): (CGEventType, CGEventType, CGMouseButton) = {
+        let (downType, upType, btn, btnNum): (CGEventType, CGEventType, CGMouseButton, Int64) = {
             switch buttonStr.lowercased() {
-            case "right": return (.rightMouseDown, .rightMouseUp, .right)
-            case "middle", "center": return (.otherMouseDown, .otherMouseUp, .center)
-            default: return (.leftMouseDown, .leftMouseUp, .left)
+            case "right": return (.rightMouseDown, .rightMouseUp, .right, 1)
+            case "middle", "center": return (.otherMouseDown, .otherMouseUp, .center, 2)
+            default: return (.leftMouseDown, .leftMouseUp, .left, 0)
             }
         }()
+
+        if useSkyLight, let pid = targetPid {
+            let winInfo = sl.resolveTargetWindow(pid: pid, requestedWindowId: reqWindowId, windowIdHint: reqWindowIdHint, screenPoint: pt)
+            if let reqW = reqWindowId, reqW > 0, winInfo == nil {
+                emitError("Target windowId \(reqW) not found for pid \(pid) or does not contain click point", code: "ERR_WINDOW_MISMATCH")
+            }
+            let localPt = winInfo.map { CGPoint(x: x - Double($0.bounds.origin.x), y: y - Double($0.bounds.origin.y)) }
+            let gid = Int64(DispatchTime.now().uptimeNanoseconds & 0x7FFF_FFFF)
+            let alreadyFront = (NSWorkspace.shared.frontmostApplication?.processIdentifier == pid)
+            let chromium = (!alreadyFront && btn == .left) && sl.isChromiumLike(pid: pid)
+            // Keep active on right-click so context menus don't immediately dismiss on resignActive
+            let keepAfter = keepActive || (btn == .right)
+
+            sl.withBackgroundActivation(pid: pid, wid: winInfo?.wid, makeKey: true, keepActive: keepAfter) {
+                // Lead with window-stamped mouseMoved so tracking areas and hover targets update
+                if let mv = CGEvent(mouseEventSource: src, mouseType: .mouseMoved, mouseCursorPosition: pt, mouseButton: .left) {
+                    mv.flags = mods
+                    mv.setIntegerValueField(.mouseEventNumber, value: nextMouseEventNumber())
+                    sl.postMouseEvent(mv, pid: pid, wid: winInfo?.wid, localPoint: localPt, buttonNum: 0, clickState: 0, subtype: 3, gestureId: gid)
+                }
+                usleep(15_000)
+
+                // Off-screen (-1, -1) / (-10000, -10000) primer click for background Chromium/Electron left-clicks
+                if chromium {
+                    let offScreen = CGPoint(x: -1.0, y: -1.0)
+                    let offLocal = CGPoint(x: -10_000.0, y: -10_000.0)
+                    let primerEvNum = nextMouseEventNumber()
+                    if let pDown = CGEvent(mouseEventSource: src, mouseType: .leftMouseDown, mouseCursorPosition: offScreen, mouseButton: .left) {
+                        pDown.setIntegerValueField(.mouseEventNumber, value: primerEvNum)
+                        sl.postMouseEvent(pDown, pid: pid, wid: winInfo?.wid, localPoint: offLocal, buttonNum: 0, clickState: 1, subtype: 3, gestureId: gid)
+                    }
+                    usleep(2_000)
+                    if let pUp = CGEvent(mouseEventSource: src, mouseType: .leftMouseUp, mouseCursorPosition: offScreen, mouseButton: .left) {
+                        pUp.setIntegerValueField(.mouseEventNumber, value: primerEvNum)
+                        sl.postMouseEvent(pUp, pid: pid, wid: winInfo?.wid, localPoint: offLocal, buttonNum: 0, clickState: 1, subtype: 3, gestureId: gid)
+                    }
+                    usleep(75_000)
+                }
+
+                for clickState in 1...count {
+                    let evNum = nextMouseEventNumber()
+                    if let down = CGEvent(mouseEventSource: src, mouseType: downType, mouseCursorPosition: pt, mouseButton: btn) {
+                        down.flags = mods
+                        down.setIntegerValueField(.mouseEventNumber, value: evNum)
+                        sl.postMouseEvent(down, pid: pid, wid: winInfo?.wid, localPoint: localPt, buttonNum: btnNum, clickState: Int64(clickState), subtype: 3, gestureId: gid)
+                    }
+                    usleep(22_000)
+                    if let up = CGEvent(mouseEventSource: src, mouseType: upType, mouseCursorPosition: pt, mouseButton: btn) {
+                        up.flags = mods
+                        up.setIntegerValueField(.mouseEventNumber, value: evNum)
+                        sl.postMouseEvent(up, pid: pid, wid: winInfo?.wid, localPoint: localPt, buttonNum: btnNum, clickState: Int64(clickState), subtype: 3, gestureId: gid)
+                    }
+                    if clickState < count { usleep(35_000) }
+                }
+            }
+            var out: [String: Any] = ["ok": true, "op": op, "x": x, "y": y, "button": buttonStr, "count": count, "delivery": deliveryLabel, "chromiumPrimer": chromium]
+            if let w = winInfo?.wid { out["skylightWindowId"] = Int(w) }
+            emitInputResult(out, prevPid: prevFrontPid, targetPid: targetPid)
+        }
 
         // Avoid moving the physical cursor when using background postToPid delivery
         if targetPid == nil {
@@ -1572,7 +1978,7 @@ func cmdInput(_ req: [String: Any]) {
             }
             if clickState < count { usleep(35_000) }
         }
-        emitInputResult(["ok": true, "op": op, "x": x, "y": y, "button": buttonStr, "count": count, "delivery": targetPid != nil ? "pid" : "hid"], prevPid: prevFrontPid, targetPid: targetPid)
+        emitInputResult(["ok": true, "op": op, "x": x, "y": y, "button": buttonStr, "count": count, "delivery": deliveryLabel], prevPid: prevFrontPid, targetPid: targetPid)
 
     case "drag":
         guard let fx = req["fromX"] as? Double, let fy = req["fromY"] as? Double,
@@ -1583,6 +1989,41 @@ func cmdInput(_ req: [String: Any]) {
         let steps = max(8, durationMs / 16)
         let startPt = CGPoint(x: fx, y: fy)
         let endPt = CGPoint(x: tx, y: ty)
+
+        if useSkyLight, let pid = targetPid {
+            let winInfo = sl.resolveTargetWindow(pid: pid, requestedWindowId: reqWindowId, windowIdHint: reqWindowIdHint, screenPoint: startPt)
+            if let reqW = reqWindowId, reqW > 0, winInfo == nil {
+                emitError("Target windowId \(reqW) not found for pid \(pid) or does not contain drag start point", code: "ERR_WINDOW_MISMATCH")
+            }
+            let gid = Int64(DispatchTime.now().uptimeNanoseconds & 0x7FFF_FFFF)
+            let localOf: (CGPoint) -> CGPoint? = { p in
+                winInfo.map { CGPoint(x: Double(p.x) - Double($0.bounds.origin.x), y: Double(p.y) - Double($0.bounds.origin.y)) }
+            }
+            sl.withBackgroundActivation(pid: pid, wid: winInfo?.wid, makeKey: true, keepActive: keepActive) {
+                let dragEvNum = nextMouseEventNumber()
+                if let down = CGEvent(mouseEventSource: src, mouseType: .leftMouseDown, mouseCursorPosition: startPt, mouseButton: .left) {
+                    down.setIntegerValueField(.mouseEventNumber, value: dragEvNum)
+                    sl.postMouseEvent(down, pid: pid, wid: winInfo?.wid, localPoint: localOf(startPt), buttonNum: 0, clickState: 1, subtype: 3, gestureId: gid)
+                }
+                usleep(30_000)
+                for i in 1...steps {
+                    let t = Double(i) / Double(steps)
+                    let pt = CGPoint(x: fx + (tx - fx) * t, y: fy + (ty - fy) * t)
+                    if let dragEv = CGEvent(mouseEventSource: src, mouseType: .leftMouseDragged, mouseCursorPosition: pt, mouseButton: .left) {
+                        dragEv.setIntegerValueField(.mouseEventNumber, value: dragEvNum)
+                        sl.postMouseEvent(dragEv, pid: pid, wid: winInfo?.wid, localPoint: localOf(pt), buttonNum: 0, clickState: 1, subtype: 3, gestureId: gid)
+                    }
+                    usleep(useconds_t((durationMs * 1000) / steps))
+                }
+                if let up = CGEvent(mouseEventSource: src, mouseType: .leftMouseUp, mouseCursorPosition: endPt, mouseButton: .left) {
+                    up.setIntegerValueField(.mouseEventNumber, value: dragEvNum)
+                    sl.postMouseEvent(up, pid: pid, wid: winInfo?.wid, localPoint: localOf(endPt), buttonNum: 0, clickState: 1, subtype: 3, gestureId: gid)
+                }
+            }
+            var out: [String: Any] = ["ok": true, "op": op, "delivery": deliveryLabel]
+            if let w = winInfo?.wid { out["skylightWindowId"] = Int(w) }
+            emitInputResult(out, prevPid: prevFrontPid, targetPid: targetPid)
+        }
 
         if targetPid == nil {
             CGEvent(mouseEventSource: src, mouseType: .mouseMoved, mouseCursorPosition: startPt, mouseButton: .left)?.post(tap: .cghidEventTap)
@@ -1609,7 +2050,7 @@ func cmdInput(_ req: [String: Any]) {
             up.setIntegerValueField(.mouseEventNumber, value: dragEvNum)
             postEvent(up, targetPid: targetPid)
         }
-        emitInputResult(["ok": true, "op": op, "delivery": targetPid != nil ? "pid" : "hid"], prevPid: prevFrontPid, targetPid: targetPid)
+        emitInputResult(["ok": true, "op": op, "delivery": deliveryLabel], prevPid: prevFrontPid, targetPid: targetPid)
 
     case "scroll":
         let dx = Int32((req["dx"] as? Int) ?? 0)
@@ -1621,37 +2062,66 @@ func cmdInput(_ req: [String: Any]) {
         }
         let unit: CGScrollEventUnit = (unitStr == "line") ? .line : .pixel
         if let ev = CGEvent(scrollWheelEvent2Source: src, units: unit, wheelCount: 2, wheel1: dy, wheel2: dx, wheel3: 0) {
-            if let x = req["x"] as? Double, let y = req["y"] as? Double {
-                ev.location = CGPoint(x: x, y: y)
+            let pt: CGPoint? = (req["x"] as? Double).flatMap { x in (req["y"] as? Double).map { y in CGPoint(x: x, y: y) } }
+            if let p = pt { ev.location = p }
+            if useSkyLight, let pid = targetPid {
+                let winInfo = sl.resolveTargetWindow(pid: pid, requestedWindowId: reqWindowId, windowIdHint: reqWindowIdHint, screenPoint: pt)
+                if let reqW = reqWindowId, reqW > 0, winInfo == nil {
+                    emitError("Target windowId \(reqW) not found for pid \(pid) or does not contain scroll point", code: "ERR_WINDOW_MISMATCH")
+                }
+                let localPt = (pt != nil && winInfo != nil) ? CGPoint(x: Double(pt!.x) - Double(winInfo!.bounds.origin.x), y: Double(pt!.y) - Double(winInfo!.bounds.origin.y)) : nil
+                let gid = Int64(DispatchTime.now().uptimeNanoseconds & 0x7FFF_FFFF)
+                sl.postMouseEvent(ev, pid: pid, wid: winInfo?.wid, localPoint: localPt, buttonNum: 0, clickState: 0, subtype: 0, gestureId: gid)
+            } else {
+                postEvent(ev, targetPid: targetPid)
             }
-            postEvent(ev, targetPid: targetPid)
         }
-        emitInputResult(["ok": true, "op": op, "dx": Int(dx), "dy": Int(dy), "delivery": targetPid != nil ? "pid" : "hid"], prevPid: prevFrontPid, targetPid: targetPid)
+        emitInputResult(["ok": true, "op": op, "dx": Int(dx), "dy": Int(dy), "delivery": deliveryLabel], prevPid: prevFrontPid, targetPid: targetPid)
 
     case "type":
         guard let text = req["text"] as? String else {
             emitError("Missing text", code: "ERR_INVALID_ARGS")
         }
         let delayMs = max(0, min(200, (req["delayMs"] as? Int) ?? 8))
-        for scalar in text.unicodeScalars {
-            if scalar == "\n" {
-                postKey(36, targetPid: targetPid, source: src)
-            } else if scalar == "\t" {
-                postKey(48, targetPid: targetPid, source: src)
-            } else {
-                var utf16 = Array(String(scalar).utf16)
-                if let down = CGEvent(keyboardEventSource: src, virtualKey: 0, keyDown: true) {
-                    down.keyboardSetUnicodeString(stringLength: utf16.count, unicodeString: &utf16)
-                    postEvent(down, targetPid: targetPid)
+        let submitAfter = (req["submit"] as? Bool) ?? false
+        let sendText: () -> Void = {
+            for scalar in text.unicodeScalars {
+                if scalar == "\n" {
+                    postKey(36, targetPid: targetPid, source: src)
+                } else if scalar == "\t" {
+                    postKey(48, targetPid: targetPid, source: src)
+                } else {
+                    var utf16 = Array(String(scalar).utf16)
+                    if let down = CGEvent(keyboardEventSource: src, virtualKey: 0, keyDown: true) {
+                        down.keyboardSetUnicodeString(stringLength: utf16.count, unicodeString: &utf16)
+                        postEvent(down, targetPid: targetPid)
+                    }
+                    if let up = CGEvent(keyboardEventSource: src, virtualKey: 0, keyDown: false) {
+                        up.keyboardSetUnicodeString(stringLength: utf16.count, unicodeString: &utf16)
+                        postEvent(up, targetPid: targetPid)
+                    }
                 }
-                if let up = CGEvent(keyboardEventSource: src, virtualKey: 0, keyDown: false) {
-                    up.keyboardSetUnicodeString(stringLength: utf16.count, unicodeString: &utf16)
-                    postEvent(up, targetPid: targetPid)
-                }
+                if delayMs > 0 { usleep(useconds_t(delayMs * 1000)) }
             }
-            if delayMs > 0 { usleep(useconds_t(delayMs * 1000)) }
+            if submitAfter {
+                usleep(35_000)
+                postKey(36, targetPid: targetPid, source: src)
+            }
         }
-        emitInputResult(["ok": true, "op": op, "length": text.count, "delivery": targetPid != nil ? "pid" : "hid"], prevPid: prevFrontPid, targetPid: targetPid)
+        if useSkyLight, let pid = targetPid {
+            let winInfo = sl.resolveTargetWindow(pid: pid, requestedWindowId: reqWindowId, windowIdHint: reqWindowIdHint, screenPoint: nil)
+            if let reqW = reqWindowId, reqW > 0, winInfo == nil {
+                emitError("Target windowId \(reqW) not found for pid \(pid)", code: "ERR_WINDOW_MISMATCH")
+            }
+            sl.withBackgroundActivation(pid: pid, wid: winInfo?.wid, makeKey: winInfo != nil, keepActive: keepActive) {
+                sendText()
+            }
+            var out: [String: Any] = ["ok": true, "op": op, "length": text.count, "delivery": deliveryLabel]
+            if let w = winInfo?.wid { out["skylightWindowId"] = Int(w) }
+            emitInputResult(out, prevPid: prevFrontPid, targetPid: targetPid)
+        }
+        sendText()
+        emitInputResult(["ok": true, "op": op, "length": text.count, "delivery": deliveryLabel], prevPid: prevFrontPid, targetPid: targetPid)
 
     case "key":
         guard let keyName = req["key"] as? String else {
@@ -1663,11 +2133,26 @@ func cmdInput(_ req: [String: Any]) {
         guard let code = keyCodeMap[normalized] else {
             emitError("Unsupported key: \(keyName)", code: "ERR_UNKNOWN_KEY")
         }
-        for _ in 0..<repeatCount {
-            postKey(code, flags: mods, targetPid: targetPid, source: src)
-            if repeatCount > 1 { usleep(25_000) }
+        let sendKeys: () -> Void = {
+            for _ in 0..<repeatCount {
+                postKey(code, flags: mods, targetPid: targetPid, source: src)
+                if repeatCount > 1 { usleep(25_000) }
+            }
         }
-        emitInputResult(["ok": true, "op": op, "key": normalized, "delivery": targetPid != nil ? "pid" : "hid"], prevPid: prevFrontPid, targetPid: targetPid)
+        if useSkyLight, let pid = targetPid {
+            let winInfo = sl.resolveTargetWindow(pid: pid, requestedWindowId: reqWindowId, windowIdHint: reqWindowIdHint, screenPoint: nil)
+            if let reqW = reqWindowId, reqW > 0, winInfo == nil {
+                emitError("Target windowId \(reqW) not found for pid \(pid)", code: "ERR_WINDOW_MISMATCH")
+            }
+            sl.withBackgroundActivation(pid: pid, wid: winInfo?.wid, makeKey: winInfo != nil, keepActive: keepActive) {
+                sendKeys()
+            }
+            var out: [String: Any] = ["ok": true, "op": op, "key": normalized, "delivery": deliveryLabel]
+            if let w = winInfo?.wid { out["skylightWindowId"] = Int(w) }
+            emitInputResult(out, prevPid: prevFrontPid, targetPid: targetPid)
+        }
+        sendKeys()
+        emitInputResult(["ok": true, "op": op, "key": normalized, "delivery": deliveryLabel], prevPid: prevFrontPid, targetPid: targetPid)
 
     default:
         emitError("Unknown input op: \(op)", code: "ERR_INVALID_ARGS")
@@ -2188,6 +2673,7 @@ func cmdClipboard(_ req: [String: Any]) {
 signal(SIGTERM, SIG_IGN)
 let sigtermSource = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .global(qos: .userInitiated))
 sigtermSource.setEventHandler {
+    SkyLightBridge.shared.cleanupOnTermination()
     restoreEnhancedUI()
     _exit(143)
 }
