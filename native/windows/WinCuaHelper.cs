@@ -91,9 +91,26 @@ namespace WinCuaHelper
         public static extern IntPtr GetAncestor(IntPtr hWnd, uint gaFlags);
 
         [DllImport("user32.dll")]
+        public static extern IntPtr GetParent(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
         public static extern IntPtr WindowFromPoint(POINT point);
 
+        [DllImport("user32.dll")]
+        public static extern int GetDlgCtrlID(IntPtr hwndCtl);
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        public static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint Msg, IntPtr wParam, string lParam, uint fuFlags, uint uTimeout, out IntPtr lpdwResult);
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        public static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint Msg, IntPtr wParam, StringBuilder lParam, uint fuFlags, uint uTimeout, out IntPtr lpdwResult);
+
         public const uint GA_ROOT = 2;
+        public const uint WM_SETTEXT = 0x000C;
+        public const uint WM_GETTEXT = 0x000D;
+        public const uint WM_GETTEXTLENGTH = 0x000E;
+        public const uint BM_CLICK = 0x00F5;
+        public const int GWL_STYLE = -16;
 
         [DllImport("user32.dll", EntryPoint = "GetWindowLong")]
         private static extern int GetWindowLong32(IntPtr hWnd, int nIndex);
@@ -1375,13 +1392,134 @@ namespace WinCuaHelper
             public int Depth;
         }
 
+        private static string GetWin32ControlText(IntPtr hwnd)
+        {
+            if (hwnd == IntPtr.Zero || !NativeMethods.IsWindow(hwnd)) return "";
+            try
+            {
+                IntPtr lenRes;
+                IntPtr okLen = NativeMethods.SendMessageTimeout(hwnd, NativeMethods.WM_GETTEXTLENGTH, IntPtr.Zero, IntPtr.Zero, NativeMethods.SMTO_ABORTIFHUNG, 150, out lenRes);
+                int len = (okLen != IntPtr.Zero) ? lenRes.ToInt32() : 0;
+                if (len <= 0)
+                {
+                    int wlen = NativeMethods.GetWindowTextLength(hwnd);
+                    if (wlen <= 0) return "";
+                    var wsb = new StringBuilder(Math.Min(wlen + 1, 2048));
+                    NativeMethods.GetWindowText(hwnd, wsb, wsb.Capacity);
+                    return wsb.ToString();
+                }
+                int cap = Math.Min(len + 1, 2048);
+                var sb = new StringBuilder(cap);
+                IntPtr gotRes;
+                IntPtr okGet = NativeMethods.SendMessageTimeout(hwnd, NativeMethods.WM_GETTEXT, new IntPtr(cap), sb, NativeMethods.SMTO_ABORTIFHUNG, 150, out gotRes);
+                if (okGet != IntPtr.Zero) return sb.ToString();
+            }
+            catch { }
+            return "";
+        }
+
+        private static string StripWin32Mnemonic(string raw)
+        {
+            if (string.IsNullOrEmpty(raw)) return "";
+            return raw.Replace("&&", "\u0001").Replace("&", "").Replace("\u0001", "&").Trim();
+        }
+
+        private static bool PressWin32Button(IntPtr btn)
+        {
+            if (btn == IntPtr.Zero || !NativeMethods.IsWindow(btn) || !NativeMethods.IsWindowEnabled(btn)) return false;
+            IntPtr root = NativeMethods.GetAncestor(btn, NativeMethods.GA_ROOT);
+            if (root == IntPtr.Zero || !NativeMethods.IsWindowEnabled(root)) return false;
+            IntPtr parent = NativeMethods.GetParent(btn);
+            int id = NativeMethods.GetDlgCtrlID(btn);
+            if (parent != IntPtr.Zero && id > 0 && id <= 0xFFFF &&
+                string.Equals(GetWindowClassName(parent), "#32770", StringComparison.Ordinal))
+            {
+                return NativeMethods.PostMessage(parent, NativeMethods.WM_COMMAND, new IntPtr(id), btn);
+            }
+            return NativeMethods.PostMessage(btn, NativeMethods.BM_CLICK, IntPtr.Zero, IntPtr.Zero);
+        }
+
+        private static HashSet<long> CollectWin32DialogControls(
+            IntPtr dialogHwnd,
+            List<Dictionary<string, object>> buttons,
+            List<Dictionary<string, object>> textFields,
+            List<string> texts)
+        {
+            var seenHwnds = new HashSet<long>();
+            NativeMethods.EnumChildWindows(dialogHwnd, delegate(IntPtr child, IntPtr lp)
+            {
+                if (!NativeMethods.IsWindowVisible(child)) return true;
+                long cidLong = child.ToInt64();
+                if (!seenHwnds.Add(cidLong)) return true;
+
+                string ccls = GetWindowClassName(child) ?? "";
+                int ctrlId = NativeMethods.GetDlgCtrlID(child);
+                string idStr = ctrlId > 0 ? ctrlId.ToString(CultureInfo.InvariantCulture) : "";
+                bool enabled = NativeMethods.IsWindowEnabled(child);
+
+                NativeMethods.RECT r;
+                Dictionary<string, object> frame = null;
+                if (NativeMethods.GetWindowRect(child, out r) && r.Right > r.Left && r.Bottom > r.Top)
+                {
+                    frame = RectToDict(r);
+                }
+
+                if (string.Equals(ccls, "Button", StringComparison.OrdinalIgnoreCase))
+                {
+                    long style = NativeMethods.GetWindowLongPtr(child, NativeMethods.GWL_STYLE);
+                    long btnType = style & 0x0F;
+                    // Skip checkboxes (0x02, 0x03, 0x05, 0x06), radio buttons (0x04, 0x09), and GroupBox (0x07)
+                    if ((btnType >= 0x02 && btnType <= 0x07) || btnType == 0x09) return true;
+                    string label = StripWin32Mnemonic(GetWin32ControlText(child));
+                    bool isSplit = (btnType == 0x0C || btnType == 0x0D);
+                    bool isDef = (ctrlId == 1 || btnType == 0x01 || btnType == 0x0D || btnType == 0x0F);
+                    var b = new Dictionary<string, object>();
+                    b["role"] = isSplit ? "SplitButton" : "Button";
+                    b["title"] = label;
+                    b["enabled"] = enabled;
+                    b["isDefault"] = isDef;
+                    b["path"] = new List<long> { cidLong };
+                    if (!string.IsNullOrEmpty(idStr)) b["identifier"] = idStr;
+                    if (frame != null) b["frame"] = frame;
+                    buttons.Add(b);
+                }
+                else if (string.Equals(ccls, "Edit", StringComparison.OrdinalIgnoreCase) ||
+                         ccls.IndexOf("RichEdit", StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    string val = GetWin32ControlText(child);
+                    var tf = new Dictionary<string, object>();
+                    tf["role"] = "Edit";
+                    tf["title"] = (ctrlId == 1001 || ctrlId == 1148) ? "File name:" : "";
+                    tf["value"] = val ?? "";
+                    tf["enabled"] = enabled;
+                    tf["path"] = new List<long> { cidLong };
+                    if (!string.IsNullOrEmpty(idStr)) tf["identifier"] = idStr;
+                    if (frame != null) tf["frame"] = frame;
+                    textFields.Add(tf);
+                }
+                else if (string.Equals(ccls, "Static", StringComparison.OrdinalIgnoreCase) && texts.Count < 6)
+                {
+                    long style = NativeMethods.GetWindowLongPtr(child, NativeMethods.GWL_STYLE);
+                    bool noPrefix = (style & 0x80) != 0; // SS_NOPREFIX
+                    string rawText = GetWin32ControlText(child);
+                    string clean = noPrefix ? rawText.Trim() : StripWin32Mnemonic(rawText);
+                    if (!string.IsNullOrEmpty(clean) && clean.Length <= 160 && !texts.Contains(clean))
+                    {
+                        texts.Add(clean);
+                    }
+                }
+                return true;
+            }, IntPtr.Zero);
+            return seenHwnds;
+        }
+
         private static void CmdDialogState(Dictionary<string, object> req)
         {
             int? pidOpt = GetNullableInt(req, "pid");
             if (!pidOpt.HasValue) EmitError("Missing required parameter: pid", "ERR_INVALID_ARGS");
             int pid = pidOpt.Value;
             var sw = Stopwatch.StartNew();
-            const long budgetMs = 450;
+            const long budgetMs = 1200;
 
             // Enumerate all visible top-level windows so cross-process dialogs owned by `pid`
             // (e.g. Chrome's utility-process #32770 Save/Open file picker) are also captured.
@@ -1409,134 +1547,181 @@ namespace WinCuaHelper
                 bool isModal = false;
                 AutomationElement rootEl = null;
 
-                try
+                // Fast check for #32770 modal dialogs without waiting on UIA if owner is already disabled
+                if (!(isStandardDialog && ownerDisabled))
                 {
-                    rootEl = AutomationElement.FromHandle(w.Hwnd);
-                    if (rootEl != null)
+                    try
                     {
-                        object modalObj = rootEl.GetCurrentPropertyValue(WindowPattern.IsModalProperty, true);
-                        if (modalObj is bool && (bool)modalObj) isModal = true;
+                        rootEl = AutomationElement.FromHandle(w.Hwnd);
+                        if (rootEl != null)
+                        {
+                            object modalObj = rootEl.GetCurrentPropertyValue(WindowPattern.IsModalProperty, true);
+                            if (modalObj is bool && (bool)modalObj) isModal = true;
+                        }
                     }
+                    catch { }
                 }
-                catch { }
 
                 // Require true modality: either UIA IsModal or a #32770 dialog whose owner window is disabled
                 // (avoids false positives on non-modal Find boxes or standalone #32770 main windows).
                 if (!isModal && !(isStandardDialog && ownerDisabled)) continue;
-                if (rootEl == null) continue;
 
                 var buttons = new List<Dictionary<string, object>>();
                 var textFields = new List<Dictionary<string, object>>();
                 var texts = new List<string>();
-                int visited = 0;
+                var rootPath = new List<long> { w.WindowId };
                 bool truncated = false;
 
-                // Breadth-first search and skip file-list containers so buttons/filename are never starved
-                var queue = new Queue<DialogQueueItem>();
-                var rootPath = new List<long> { w.WindowId };
-                queue.Enqueue(new DialogQueueItem { Element = rootEl, Path = rootPath, Depth = 0 });
-
-                while (queue.Count > 0)
+                // For standard Win32 #32770 dialogs (Save/Open, MessageBox, overwrite prompts),
+                // enumerate Win32 child HWNDs directly (~0.5ms). .NET 4 UIA2 often reports all
+                // #32770 standard child controls as ControlType.Pane, starving buttons & filename fields.
+                var win32CollectedHwnds = new HashSet<long>();
+                if (isStandardDialog)
                 {
-                    if (visited >= 260 || sw.ElapsedMilliseconds >= budgetMs)
+                    win32CollectedHwnds = CollectWin32DialogControls(w.Hwnd, buttons, textFields, texts);
+                }
+
+                bool needUiaWalk = !isStandardDialog || buttons.Count == 0 || (textFields.Count == 0 && texts.Count == 0);
+                if (needUiaWalk)
+                {
+                    if (rootEl == null)
                     {
-                        truncated = true;
-                        break;
+                        try { rootEl = AutomationElement.FromHandle(w.Hwnd); } catch { }
                     }
-                    DialogQueueItem cur = queue.Dequeue();
-                    visited++;
-
-                    string ctrlName = "";
-                    string name = "";
-                    string autoId = "";
-                    string val = "";
-                    bool enabled = true;
-                    Dictionary<string, object> frame = null;
-
-                    try
+                    if (rootEl != null)
                     {
-                        ControlType ct = cur.Element.Current.ControlType;
-                        if (ct != null)
+                        var dlgSw = Stopwatch.StartNew();
+                        const long perDialogBudgetMs = 900;
+                        int visited = 0;
+
+                        var seenBtnIds = new HashSet<string>();
+                        for (int bi = 0; bi < buttons.Count; bi++)
                         {
-                            string prog = ct.ProgrammaticName ?? "";
-                            ctrlName = prog.StartsWith("ControlType.") ? prog.Substring("ControlType.".Length) : prog;
+                            string bid = buttons[bi].ContainsKey("identifier") ? (buttons[bi]["identifier"] as string ?? "") : "";
+                            if (!string.IsNullOrEmpty(bid)) seenBtnIds.Add(bid);
                         }
-                        name = cur.Element.Current.Name ?? "";
-                        autoId = cur.Element.Current.AutomationId ?? "";
-                        enabled = cur.Element.Current.IsEnabled;
-                        System.Windows.Rect r = cur.Element.Current.BoundingRectangle;
-                        if (!r.IsEmpty && !double.IsNaN(r.X) && !double.IsInfinity(r.X) &&
-                            !double.IsNaN(r.Y) && !double.IsInfinity(r.Y) &&
-                            !double.IsNaN(r.Width) && !double.IsInfinity(r.Width) &&
-                            !double.IsNaN(r.Height) && !double.IsInfinity(r.Height) &&
-                            r.Width > 0 && r.Height > 0)
+                        var seenTfIds = new HashSet<string>();
+                        for (int ti = 0; ti < textFields.Count; ti++)
                         {
-                            frame = new Dictionary<string, object>
+                            string tid = textFields[ti].ContainsKey("identifier") ? (textFields[ti]["identifier"] as string ?? "") : "";
+                            if (!string.IsNullOrEmpty(tid)) seenTfIds.Add(tid);
+                        }
+
+                        // Breadth-first search and skip file-list containers so buttons/filename are never starved
+                        var queue = new Queue<DialogQueueItem>();
+                        queue.Enqueue(new DialogQueueItem { Element = rootEl, Path = rootPath, Depth = 0 });
+
+                        while (queue.Count > 0)
+                        {
+                            if (visited >= 260 || dlgSw.ElapsedMilliseconds >= perDialogBudgetMs)
                             {
-                                { "x", Round1(r.X) },
-                                { "y", Round1(r.Y) },
-                                { "width", Round1(r.Width) },
-                                { "height", Round1(r.Height) }
-                            };
-                        }
-                    }
-                    catch { }
+                                truncated = true;
+                                break;
+                            }
+                            DialogQueueItem cur = queue.Dequeue();
+                            visited++;
 
-                    if (ctrlName == "Button" || ctrlName == "SplitButton")
-                    {
-                        if (!string.Equals(autoId, "DropDown", StringComparison.OrdinalIgnoreCase))
-                        {
-                            var b = new Dictionary<string, object>();
-                            b["role"] = ctrlName;
-                            b["title"] = name;
-                            b["enabled"] = enabled;
-                            b["isDefault"] = (autoId == "1");
-                            b["path"] = new List<long>(cur.Path);
-                            if (!string.IsNullOrEmpty(autoId)) b["identifier"] = autoId;
-                            if (frame != null) b["frame"] = frame;
-                            buttons.Add(b);
-                        }
-                    }
-                    else if (ctrlName == "Edit" || ctrlName == "ComboBox")
-                    {
-                        try
-                        {
-                            object vpObj;
-                            if (cur.Element.TryGetCurrentPattern(ValuePattern.Pattern, out vpObj))
+                            string ctrlName = "";
+                            string name = "";
+                            string autoId = "";
+                            string val = "";
+                            bool enabled = true;
+                            long nativeHwndVal = 0;
+                            Dictionary<string, object> frame = null;
+
+                            try
                             {
-                                val = ((ValuePattern)vpObj).Current.Value ?? "";
+                                ControlType ct = cur.Element.Current.ControlType;
+                                if (ct != null)
+                                {
+                                    string prog = ct.ProgrammaticName ?? "";
+                                    ctrlName = prog.StartsWith("ControlType.") ? prog.Substring("ControlType.".Length) : prog;
+                                }
+                                name = cur.Element.Current.Name ?? "";
+                                autoId = cur.Element.Current.AutomationId ?? "";
+                                enabled = cur.Element.Current.IsEnabled;
+                                try { nativeHwndVal = cur.Element.Current.NativeWindowHandle; } catch { }
+                                System.Windows.Rect r = cur.Element.Current.BoundingRectangle;
+                                if (!r.IsEmpty && !double.IsNaN(r.X) && !double.IsInfinity(r.X) &&
+                                    !double.IsNaN(r.Y) && !double.IsInfinity(r.Y) &&
+                                    !double.IsNaN(r.Width) && !double.IsInfinity(r.Width) &&
+                                    !double.IsNaN(r.Height) && !double.IsInfinity(r.Height) &&
+                                    r.Width > 0 && r.Height > 0)
+                                {
+                                    frame = new Dictionary<string, object>
+                                    {
+                                        { "x", Round1(r.X) },
+                                        { "y", Round1(r.Y) },
+                                        { "width", Round1(r.Width) },
+                                        { "height", Round1(r.Height) }
+                                    };
+                                }
+                            }
+                            catch { }
+
+                            bool alreadyViaWin32 = (nativeHwndVal != 0 && win32CollectedHwnds.Contains(nativeHwndVal));
+                            if (ctrlName == "Button" || ctrlName == "SplitButton")
+                            {
+                                if (!alreadyViaWin32 &&
+                                    !string.Equals(autoId, "DropDown", StringComparison.OrdinalIgnoreCase) &&
+                                    (string.IsNullOrEmpty(autoId) || !seenBtnIds.Contains(autoId)))
+                                {
+                                    var b = new Dictionary<string, object>();
+                                    b["role"] = ctrlName;
+                                    b["title"] = name;
+                                    b["enabled"] = enabled;
+                                    b["isDefault"] = (autoId == "1");
+                                    b["path"] = new List<long>(cur.Path);
+                                    if (!string.IsNullOrEmpty(autoId)) { b["identifier"] = autoId; seenBtnIds.Add(autoId); }
+                                    if (frame != null) b["frame"] = frame;
+                                    buttons.Add(b);
+                                }
+                            }
+                            else if (ctrlName == "Edit" || ctrlName == "ComboBox")
+                            {
+                                if (!alreadyViaWin32 && (string.IsNullOrEmpty(autoId) || !seenTfIds.Contains(autoId)))
+                                {
+                                    try
+                                    {
+                                        object vpObj;
+                                        if (cur.Element.TryGetCurrentPattern(ValuePattern.Pattern, out vpObj))
+                                        {
+                                            val = ((ValuePattern)vpObj).Current.Value ?? "";
+                                        }
+                                    }
+                                    catch { }
+                                    var tf = new Dictionary<string, object>();
+                                    tf["role"] = ctrlName;
+                                    tf["title"] = name;
+                                    tf["value"] = val;
+                                    tf["enabled"] = enabled;
+                                    tf["path"] = new List<long>(cur.Path);
+                                    if (!string.IsNullOrEmpty(autoId)) { tf["identifier"] = autoId; seenTfIds.Add(autoId); }
+                                    if (frame != null) tf["frame"] = frame;
+                                    textFields.Add(tf);
+                                }
+                            }
+                            else if (ctrlName == "Text" && texts.Count < 6)
+                            {
+                                string clean = (name ?? "").Trim();
+                                if (!string.IsNullOrEmpty(clean) && clean.Length <= 160 && !texts.Contains(clean))
+                                {
+                                    texts.Add(clean);
+                                }
+                            }
+
+                            if (cur.Depth >= 7 || ctrlName == "List" || ctrlName == "Tree" || ctrlName == "DataGrid" || ctrlName == "Table" || ctrlName == "Header")
+                            {
+                                continue;
+                            }
+                            var children = GetUiaChildren(cur.Element);
+                            for (int i = 0; i < children.Count; i++)
+                            {
+                                var nextPath = new List<long>(cur.Path);
+                                nextPath.Add(i);
+                                queue.Enqueue(new DialogQueueItem { Element = children[i], Path = nextPath, Depth = cur.Depth + 1 });
                             }
                         }
-                        catch { }
-                        var tf = new Dictionary<string, object>();
-                        tf["role"] = ctrlName;
-                        tf["title"] = name;
-                        tf["value"] = val;
-                        tf["enabled"] = enabled;
-                        tf["path"] = new List<long>(cur.Path);
-                        if (!string.IsNullOrEmpty(autoId)) tf["identifier"] = autoId;
-                        if (frame != null) tf["frame"] = frame;
-                        textFields.Add(tf);
-                    }
-                    else if (ctrlName == "Text" && texts.Count < 6)
-                    {
-                        string clean = (name ?? "").Trim();
-                        if (!string.IsNullOrEmpty(clean) && clean.Length <= 160 && !texts.Contains(clean))
-                        {
-                            texts.Add(clean);
-                        }
-                    }
-
-                    if (cur.Depth >= 7 || ctrlName == "List" || ctrlName == "Tree" || ctrlName == "DataGrid" || ctrlName == "Table" || ctrlName == "Header")
-                    {
-                        continue;
-                    }
-                    var children = GetUiaChildren(cur.Element);
-                    for (int i = 0; i < children.Count; i++)
-                    {
-                        var nextPath = new List<long>(cur.Path);
-                        nextPath.Add(i);
-                        queue.Enqueue(new DialogQueueItem { Element = children[i], Path = nextPath, Depth = cur.Depth + 1 });
                     }
                 }
 
@@ -2237,6 +2422,23 @@ namespace WinCuaHelper
                     catch { }
                 }
 
+                // Win32 child-HWND fallback (e.g. #32770 Save/Open buttons reported as ControlType.Pane by .NET 4 UIA2)
+                if (path.Count == 1)
+                {
+                    IntPtr ctrlHwnd = new IntPtr(path[0]);
+                    if (ctrlHwnd != IntPtr.Zero && NativeMethods.IsWindow(ctrlHwnd))
+                    {
+                        string ccls = GetWindowClassName(ctrlHwnd) ?? "";
+                        if (string.Equals(ccls, "Button", StringComparison.OrdinalIgnoreCase) && PressWin32Button(ctrlHwnd))
+                        {
+                            EmitGuardedResult(new Dictionary<string, object>
+                            {
+                                { "ok", true }, { "method", "win32-background" }, { "performed", "WM_COMMAND_OR_BM_CLICK" }, { "frame", frame }
+                            }, prevFg, pidOpt, guardFg, 20, 0);
+                        }
+                    }
+                }
+
                 EmitJson(new Dictionary<string, object>
                 {
                     { "ok", false },
@@ -2283,6 +2485,28 @@ namespace WinCuaHelper
                         }
                     }
                     catch { }
+                }
+                // Win32 child-HWND Edit fallback (e.g. #32770 filename Edit reported as ControlType.Pane by .NET 4 UIA2)
+                if (path.Count == 1)
+                {
+                    IntPtr ctrlHwnd = new IntPtr(path[0]);
+                    if (ctrlHwnd != IntPtr.Zero && NativeMethods.IsWindow(ctrlHwnd) && NativeMethods.IsWindowEnabled(ctrlHwnd))
+                    {
+                        string ccls = GetWindowClassName(ctrlHwnd) ?? "";
+                        if (string.Equals(ccls, "Edit", StringComparison.OrdinalIgnoreCase) ||
+                            ccls.IndexOf("RichEdit", StringComparison.OrdinalIgnoreCase) >= 0)
+                        {
+                            IntPtr setRes;
+                            IntPtr okSet = NativeMethods.SendMessageTimeout(ctrlHwnd, NativeMethods.WM_SETTEXT, IntPtr.Zero, strVal, NativeMethods.SMTO_ABORTIFHUNG, 500, out setRes);
+                            if (okSet != IntPtr.Zero)
+                            {
+                                EmitGuardedResult(new Dictionary<string, object>
+                                {
+                                    { "ok", true }, { "method", "win32-background" }, { "performed", "WM_SETTEXT" }, { "frame", frame }
+                                }, prevFg, pidOpt, guardFg, 15, 0);
+                            }
+                        }
+                    }
                 }
                 EmitJson(new Dictionary<string, object>
                 {
@@ -3482,12 +3706,15 @@ namespace WinCuaHelper
                 AutomationElement hit = AutomationElement.FromPoint(new System.Windows.Point(x, y));
                 if (hit != null && hit.Current.ProcessId == pid && IsElementInsideHwnd(hit, win.Hwnd))
                 {
+                    bool hitExplicitBlocker = false;
+                    bool hitClickableControl = false;
                     AutomationElement cur = hit;
                     for (int climb = 0; climb < 4 && cur != null; climb++)
                     {
                         string cname = GetControlTypeShortName(cur.Current.ControlType);
                         if (IsClickablePointControlType(cname))
                         {
+                            hitClickableControl = true;
                             System.Windows.Rect br = cur.Current.BoundingRectangle;
                             if (RectContainsPoint(br, x, y))
                             {
@@ -3501,11 +3728,27 @@ namespace WinCuaHelper
                             }
                             break;
                         }
-                        if (cname == "Edit" || cname == "Document" || cname == "Window") break;
+                        if (cname == "Edit" || cname == "Document")
+                        {
+                            hitExplicitBlocker = true;
+                            break;
+                        }
+                        if (cname == "Window") break;
                         cur = TreeWalker.ControlViewWalker.GetParent(cur);
                     }
-                    // Unoccluded window matched this PID/HWND, but target is non-UIA-clickable (e.g. Edit/canvas/web body) -> fall back to PostMessage
-                    return false;
+                    // Only fall through to Step B BFS when FromPoint landed on a known WinUI 3 / XAML Islands host bridge.
+                    // Otherwise (e.g. Edit/Document/web body/canvas/overlay), return false and let PostMessage handle it.
+                    string hitCls = "";
+                    try { hitCls = hit.Current.ClassName ?? ""; } catch { }
+                    bool isXamlHost =
+                        hitCls.IndexOf("DesktopChildSiteBridge", StringComparison.Ordinal) >= 0 ||
+                        hitCls.IndexOf("DesktopWindowContentBridge", StringComparison.Ordinal) >= 0 ||
+                        hitCls.IndexOf("InputSite", StringComparison.Ordinal) >= 0 ||
+                        string.Equals(hitCls, "WinUIDesktopWin32WindowClass", StringComparison.Ordinal);
+                    if (hitExplicitBlocker || hitClickableControl || !isXamlHost)
+                    {
+                        return false;
+                    }
                 }
             }
             catch { }
