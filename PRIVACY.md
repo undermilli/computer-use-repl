@@ -1,6 +1,6 @@
 # Privacy Policy — Computer Use REPL & Computer Use REPL Bridge
 
-*Last updated: December 29, 2026*
+*Last updated: December 30, 2026*
 
 **Undermilli Inc.** ("we", "our") builds **Computer Use REPL** (`computer-use-repl`) and the companion Chromium extension **Computer Use REPL Bridge**.
 
@@ -9,6 +9,7 @@
 - **Loopback-only bridge & auto-pairing**: The extension communicates **exclusively** on your device: first via Chrome Native Messaging (`com.undermilli.computer_use_repl`) to retrieve your local bridge port and 256-bit random token with zero copy-paste, and then over `ws://127.0.0.1:<port>` (localhost, default port `19222`). Manual token paste remains available as an offline fallback.
 - **No analytics, telemetry, ads, or tracking**: We do not collect, transmit, sell, or share browsing history, cookies, page content, screenshots, personal information, credentials, or usage telemetry with Undermilli Inc. or any third party.
 - **Optional opt-in visual grounding (Jev)**: Users may optionally configure their own [TypeSafe AI](https://typesafe.ai) API key (via environment variable or the token-protected localhost settings page stored in `jev.json` mode `0600`). When—and only when—a user configures a key and explicitly invokes `locateVisual`, `clickVisual`, or `waitForVisual`, the requested window screenshot is sent directly from the user's machine to the user-configured Jev endpoint (default `https://api.typesafe.ai/v1/systemone`). Without a key, no screenshot ever leaves the device.
+- **Lightweight release update check (opt-out)**: At most once every 24 hours after a successful check (or hourly after a failed check), and whenever `cua.checkForUpdates()` is explicitly called, the local MCP server sends an unauthenticated `GET` request to `https://api.github.com/repos/undermilli/computer-use-repl/releases/latest` (cached locally in `update-check.json`, mode `0600`). It includes only standard HTTP headers and a `User-Agent` containing the plugin version—no user identifiers, browsing data, or screenshots are sent (as with any HTTPS request, GitHub can see the request IP address). Set `CUA_REPL_NO_UPDATE_CHECK=1` to disable this check completely.
 
 ## 2. Browser Permissions & Why They Are Used
 The **Computer Use REPL Bridge** extension requests only the permissions required to carry out its single purpose (connecting user-selected local browser tabs to the user's own local MCP automation server):

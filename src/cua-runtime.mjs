@@ -32,6 +32,10 @@ import {
   locateVisualElements,
   checkVisualCondition
 } from "./jev-client.mjs";
+import {
+  getUpdateStatusSync,
+  checkForUpdates
+} from "./update-checker.mjs";
 
 let _clipboardLockTail = Promise.resolve();
 async function withClipboardLock(fn) {
@@ -2109,6 +2113,15 @@ export class CuaRuntime {
     return { ...this._mode };
   }
 
+  getUpdateStatus() {
+    return getUpdateStatusSync();
+  }
+
+  async checkForUpdates(opts = {}) {
+    this._checkCancel();
+    return checkForUpdates({ force: opts.force !== false });
+  }
+
   setMode(patch = {}) {
     if (patch && typeof patch === "object") {
       if (patch.allowForeground !== undefined) {
@@ -2440,6 +2453,13 @@ export class CuaRuntime {
         `Visual Grounding (Jev · Optional): enabled (model=${jevStatus.model}, source=${jevStatus.source}, minConfidence=${jevStatus.minConfidence}) — use app.locateVisual / app.clickVisual / app.waitForVisual for fast non-AX UI targeting.`
       );
     }
+    const updateStatus = getUpdateStatusSync();
+    if (updateStatus.updateAvailable) {
+      lines.push(
+        "",
+        `Update Available: computer-use-repl v${updateStatus.latestVersion} is available (installed: v${updateStatus.currentVersion}) — upgrade with: ${updateStatus.upgradeCommand} (${updateStatus.releaseUrl})`
+      );
+    }
     lines.push("", `Mode: ${JSON.stringify(this._mode)}`);
 
     if (!opts.quiet) this._writeInternal(lines.join("\n"));
@@ -2449,6 +2469,7 @@ export class CuaRuntime {
       mode: this.getMode(),
       extensionBridge: extStatus,
       jev: jevStatus,
+      update: updateStatus,
       activePorts,
       browserTabs
     };

@@ -3259,8 +3259,8 @@ var require_utils = __commonJS({
       }
       return ind;
     }
-    function removeDotSegments(path7) {
-      let input = path7;
+    function removeDotSegments(path8) {
+      let input = path8;
       const output = [];
       let nextSlash = -1;
       let len = 0;
@@ -3334,11 +3334,11 @@ var require_utils = __commonJS({
       }
       return output.join("");
     }
-    function removeDotSegmentsRelative(path7) {
-      if (path7 === "" || path7[0] === "/") {
-        return removeDotSegments(path7);
+    function removeDotSegmentsRelative(path8) {
+      if (path8 === "" || path8[0] === "/") {
+        return removeDotSegments(path8);
       }
-      const segments = path7.split("/");
+      const segments = path8.split("/");
       const last = segments.length - 1;
       const output = [];
       let trailingDirectory = false;
@@ -3701,8 +3701,8 @@ var require_schemes = __commonJS({
       }
       if (wsComponent.resourceName) {
         const queryIndex = wsComponent.resourceName.indexOf("?");
-        const path7 = queryIndex === -1 ? wsComponent.resourceName : wsComponent.resourceName.slice(0, queryIndex);
-        wsComponent.path = path7 && path7 !== "/" ? path7 : void 0;
+        const path8 = queryIndex === -1 ? wsComponent.resourceName : wsComponent.resourceName.slice(0, queryIndex);
+        wsComponent.path = path8 && path8 !== "/" ? path8 : void 0;
         wsComponent.query = queryIndex === -1 ? void 0 : wsComponent.resourceName.slice(queryIndex + 1);
         wsComponent.resourceName = void 0;
       }
@@ -7239,12 +7239,12 @@ var require_dist = __commonJS({
         throw new Error(`Unknown format "${name}"`);
       return f;
     };
-    function addFormats(ajv, list, fs8, exportName) {
+    function addFormats(ajv, list, fs9, exportName) {
       var _a3;
       var _b;
       (_a3 = (_b = ajv.opts.code).formats) !== null && _a3 !== void 0 ? _a3 : _b.formats = (0, codegen_1._)`require("ajv-formats/dist/formats").${exportName}`;
       for (const f of list)
-        ajv.addFormat(f, fs8[f]);
+        ajv.addFormat(f, fs9[f]);
     }
     module.exports = exports = formatsPlugin;
     Object.defineProperty(exports, "__esModule", { value: true });
@@ -7254,7 +7254,7 @@ var require_dist = __commonJS({
 
 // index.mjs
 import vm from "node:vm";
-import fs7 from "node:fs";
+import fs8 from "node:fs";
 import util from "node:util";
 
 // node_modules/acorn/dist/acorn.mjs
@@ -13221,10 +13221,10 @@ function mergeDefs(...defs) {
 function cloneDef(schema) {
   return mergeDefs(schema._zod.def);
 }
-function getElementAtPath(obj, path7) {
-  if (!path7)
+function getElementAtPath(obj, path8) {
+  if (!path8)
     return obj;
-  return path7.reduce((acc, key) => acc?.[key], obj);
+  return path8.reduce((acc, key) => acc?.[key], obj);
 }
 function promiseAllObject(promisesObj) {
   const keys = Object.keys(promisesObj);
@@ -13564,11 +13564,11 @@ function explicitlyAborted(x, startIndex = 0) {
   }
   return false;
 }
-function prefixIssues(path7, issues) {
+function prefixIssues(path8, issues) {
   return issues.map((iss) => {
     var _a3;
     (_a3 = iss).path ?? (_a3.path = []);
-    iss.path.unshift(path7);
+    iss.path.unshift(path8);
     return iss;
   });
 }
@@ -14026,16 +14026,16 @@ function flattenError(error2, mapper = (issue2) => issue2.message) {
 }
 function formatError(error2, mapper = (issue2) => issue2.message) {
   const fieldErrors = { _errors: [] };
-  const processError = (error3, path7 = []) => {
+  const processError = (error3, path8 = []) => {
     for (const issue2 of error3.issues) {
       if (issue2.code === "invalid_union" && issue2.errors.length) {
-        issue2.errors.map((issues) => processError({ issues }, [...path7, ...issue2.path]));
+        issue2.errors.map((issues) => processError({ issues }, [...path8, ...issue2.path]));
       } else if (issue2.code === "invalid_key") {
-        processError({ issues: issue2.issues }, [...path7, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path8, ...issue2.path]);
       } else if (issue2.code === "invalid_element") {
-        processError({ issues: issue2.issues }, [...path7, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path8, ...issue2.path]);
       } else {
-        const fullpath = [...path7, ...issue2.path];
+        const fullpath = [...path8, ...issue2.path];
         if (fullpath.length === 0) {
           fieldErrors._errors.push(mapper(issue2));
         } else {
@@ -22773,8 +22773,8 @@ var StdioServerTransport = class {
 
 // cua-runtime.mjs
 import { spawn as spawn3 } from "node:child_process";
-import fs6 from "node:fs";
-import path6 from "node:path";
+import fs7 from "node:fs";
+import path7 from "node:path";
 import { types as utilTypes } from "node:util";
 
 // guardian-client.mjs
@@ -22978,6 +22978,7 @@ All variables declared with \`let\` / \`const\` / \`var\` persist across \`js\` 
 - \`await cua.withForeground(async () => { ... }, { restoreFocus: true, restoreCursor: true })\` \u2014 Run a **brief** foreground fallback for a single OS-gated step (never wrap multi-file loops or long \`waitFor\`/\`sleep\`) and restore the user's previous active window immediately afterward. Inside \`withForeground\`, element \`click()\`/\`setValue()\` still prefer direct ${TREE_TECH} actions (0px mouse movement) unless \`{ ax: false }\` or \`{ foreground: true }\` is passed on the action itself, and \`restoreCursor\` only warps back when actual HID mouse movement occurred (blocked when \`allowForeground: false\`).
 - \`cua.getExtensionStatus()\` / \`await cua.openExtensionStore({ browser, activate: true })\` / \`cua.registerExtensionId(id)\` / \`await cua.detachBrowserTabs()\` \u2014 Inspect the localhost Chromium extension bridge & native messaging auto-pair status (includes \`installUrl\`), open the Chrome Web Store install page in the user's **external desktop Chromium browser** (call only after user approval), allowlist an unpacked dev extension ID, or detach all active debugger sessions.
 - \`cua.getJevStatus()\` / \`cua.getSettingsUrl()\` / \`await cua.openSettings({ browser, activate: true })\` \u2014 Optional fast visual grounding (TypeSafe AI Jev). **Never ask the user to paste an API key into chat**; instead offer to open the authenticated local settings page (\`http://127.0.0.1:19222/settings?token=...\`) or let them set \`TYPESAFE_API_KEY\` / \`CUA_REPL_JEV_API_KEY\`.
+- \`cua.getUpdateStatus()\` / \`await cua.checkForUpdates()\` \u2014 Non-blocking GitHub release version check (24h local cache; disable via \`CUA_REPL_NO_UPDATE_CHECK=1\`).
 - \`cua.resetBrowserCdp()\` \u2014 Clear DevToolsActivePort cooldown to retry connecting persistent browser CDP.
 - \`await cua.sleep(ms)\` \u2014 Cancel-aware sleep (aborts immediately if user presses Esc).
 - \`await cua.requestTakeover(reason)\` \u2014 Pause & hand control back to the user (for login, 2FA, CAPTCHA, or sensitive approval).
@@ -23940,7 +23941,7 @@ async function checkVisualCondition({
 }
 
 // extension-bridge.mjs
-var BRIDGE_VERSION = "1.2.1";
+var BRIDGE_VERSION = "1.2.2";
 var WS_MAGIC = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 var MAX_FRAME_BYTES = 32 * 1024 * 1024;
 var DEFAULT_PORT = 19222;
@@ -27549,6 +27550,249 @@ var BrowserHandle = class {
   }
 };
 
+// update-checker.mjs
+import fs6 from "node:fs";
+import path6 from "node:path";
+import { fileURLToPath } from "node:url";
+var FALLBACK_VERSION = "1.2.2";
+var REPO_SLUG = "undermilli/computer-use-repl";
+var DEFAULT_RELEASE_API_URL = `https://api.github.com/repos/${REPO_SLUG}/releases/latest`;
+var DEFAULT_RELEASES_URL = `https://github.com/${REPO_SLUG}/releases/latest`;
+var UPGRADE_COMMAND = `agy plugin install https://github.com/${REPO_SLUG}`;
+var CACHE_TTL_MS = 24 * 60 * 60 * 1e3;
+var ERROR_RETRY_MS = 60 * 60 * 1e3;
+var FETCH_TIMEOUT_MS = 2500;
+var _cachedCurrentVersion = null;
+var _refreshInFlight = null;
+var _memCache = null;
+function isTruthyEnv(raw) {
+  if (raw == null) return false;
+  const s = String(raw).trim().toLowerCase();
+  return s === "1" || s === "true" || s === "yes" || s === "on";
+}
+function isUpdateCheckDisabled() {
+  return isTruthyEnv(process.env.CUA_REPL_NO_UPDATE_CHECK) || isTruthyEnv(process.env.AGY_CUA_NO_UPDATE_CHECK);
+}
+function getUpdateCachePath() {
+  return path6.join(STATE_DIR, "update-check.json");
+}
+function getCurrentPluginVersion() {
+  if (_cachedCurrentVersion) return _cachedCurrentVersion;
+  try {
+    const here = path6.dirname(fileURLToPath(import.meta.url));
+    const candidates = [
+      path6.resolve(here, "..", "plugin.json"),
+      path6.resolve(here, "plugin.json")
+    ];
+    for (const p of candidates) {
+      if (fs6.existsSync(p)) {
+        const parsed = JSON.parse(fs6.readFileSync(p, "utf8"));
+        if (parsed && typeof parsed.version === "string" && parseSemver(parsed.version)) {
+          _cachedCurrentVersion = parsed.version.trim().replace(/^v/i, "");
+          return _cachedCurrentVersion;
+        }
+      }
+    }
+  } catch {
+  }
+  _cachedCurrentVersion = FALLBACK_VERSION;
+  return _cachedCurrentVersion;
+}
+function parseSemver(raw) {
+  if (typeof raw !== "string") return null;
+  const m = raw.trim().match(/^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?$/);
+  if (!m) return null;
+  return {
+    major: Number(m[1]),
+    minor: Number(m[2]),
+    patch: Number(m[3]),
+    prerelease: m[4] || ""
+  };
+}
+function compareSemver(aRaw, bRaw) {
+  const a = parseSemver(aRaw);
+  const b = parseSemver(bRaw);
+  if (!a || !b) return 0;
+  if (a.major !== b.major) return a.major - b.major;
+  if (a.minor !== b.minor) return a.minor - b.minor;
+  if (a.patch !== b.patch) return a.patch - b.patch;
+  if (!a.prerelease && b.prerelease) return 1;
+  if (a.prerelease && !b.prerelease) return -1;
+  if (a.prerelease === b.prerelease) return 0;
+  return a.prerelease < b.prerelease ? -1 : 1;
+}
+function resolveApiUrl() {
+  const override = String(process.env.CUA_REPL_UPDATE_API_URL || "").trim();
+  if (!override) return DEFAULT_RELEASE_API_URL;
+  try {
+    const u = new URL(override);
+    if (u.protocol === "http:" && (u.hostname === "127.0.0.1" || u.hostname === "localhost" || u.hostname === "[::1]")) {
+      return u.toString();
+    }
+  } catch {
+  }
+  return DEFAULT_RELEASE_API_URL;
+}
+function sanitizeReleaseUrl(rawUrl, tag) {
+  const prefix = `https://github.com/${REPO_SLUG}/releases/`;
+  if (typeof rawUrl === "string" && rawUrl.startsWith(prefix)) {
+    return rawUrl;
+  }
+  const cleanTag = typeof tag === "string" && /^v?\d+\.\d+\.\d+$/.test(tag.trim()) ? tag.trim() : "";
+  return cleanTag ? `${prefix}tag/${cleanTag.startsWith("v") ? cleanTag : `v${cleanTag}`}` : DEFAULT_RELEASES_URL;
+}
+function readCache() {
+  let disk = null;
+  try {
+    const p = getUpdateCachePath();
+    if (fs6.existsSync(p)) {
+      const data2 = JSON.parse(fs6.readFileSync(p, "utf8"));
+      if (data2 && typeof data2 === "object" && Number.isFinite(data2.checkedAt) && data2.checkedAt >= 0 && data2.checkedAt <= Date.now()) {
+        disk = data2;
+      }
+    }
+  } catch {
+  }
+  if (!_memCache) return disk;
+  return disk && disk.checkedAt >= _memCache.checkedAt ? disk : _memCache;
+}
+function writeCache(record2) {
+  _memCache = record2;
+  let tmp = null;
+  try {
+    ensureStateDir();
+    const p = getUpdateCachePath();
+    tmp = `${p}.tmp.${process.pid}.${Date.now()}`;
+    fs6.writeFileSync(tmp, JSON.stringify(record2, null, 2), { mode: 384 });
+    fs6.renameSync(tmp, p);
+  } catch {
+    if (tmp) {
+      try {
+        fs6.unlinkSync(tmp);
+      } catch {
+      }
+    }
+  }
+}
+function isCacheFresh(cache, now = Date.now()) {
+  if (!cache || typeof cache.checkedAt !== "number") return false;
+  const age = now - cache.checkedAt;
+  if (age < 0) return false;
+  if (cache.ok === false) return age < ERROR_RETRY_MS;
+  return age < CACHE_TTL_MS;
+}
+function formatStatus(cache, currentVersion, { disabled = false, refreshing = false } = {}) {
+  const latestVersion = cache && typeof cache.latestVersion === "string" ? cache.latestVersion : null;
+  const isNewer = Boolean(latestVersion && compareSemver(latestVersion, currentVersion) > 0);
+  const releaseUrl = isNewer ? sanitizeReleaseUrl(cache.releaseUrl, cache.tagName || latestVersion) : null;
+  return {
+    currentVersion,
+    latestVersion,
+    updateAvailable: isNewer,
+    disabled,
+    refreshing,
+    checkedAt: cache && typeof cache.checkedAt === "number" ? new Date(cache.checkedAt).toISOString() : null,
+    ...isNewer ? {
+      releaseUrl,
+      upgradeCommand: UPGRADE_COMMAND,
+      hint: `New computer-use-repl v${latestVersion} is available (installed: v${currentVersion}). Ask the user before upgrading; command: ${UPGRADE_COMMAND}`
+    } : {}
+  };
+}
+function triggerBackgroundRefresh() {
+  if (_refreshInFlight) return _refreshInFlight;
+  const url = resolveApiUrl();
+  const prevCache = readCache();
+  _refreshInFlight = (async () => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
+    if (typeof timer.unref === "function") timer.unref();
+    try {
+      const res = await fetch(url, {
+        method: "GET",
+        headers: {
+          Accept: "application/vnd.github+json",
+          "User-Agent": `computer-use-repl/${getCurrentPluginVersion()}`
+        },
+        signal: controller.signal
+      });
+      if (!res.ok) {
+        writeCache({
+          ...prevCache && typeof prevCache.latestVersion === "string" ? { latestVersion: prevCache.latestVersion, tagName: prevCache.tagName, releaseUrl: prevCache.releaseUrl } : {},
+          ok: false,
+          status: res.status,
+          checkedAt: Date.now()
+        });
+        return readCache();
+      }
+      const json = await res.json();
+      if (!json || json.draft || json.prerelease || typeof json.tag_name !== "string") {
+        writeCache({
+          ...prevCache && typeof prevCache.latestVersion === "string" ? { latestVersion: prevCache.latestVersion, tagName: prevCache.tagName, releaseUrl: prevCache.releaseUrl } : {},
+          ok: true,
+          checkedAt: Date.now()
+        });
+        return readCache();
+      }
+      const parsed = parseSemver(json.tag_name);
+      if (!parsed || parsed.prerelease) {
+        writeCache({
+          ...prevCache && typeof prevCache.latestVersion === "string" ? { latestVersion: prevCache.latestVersion, tagName: prevCache.tagName, releaseUrl: prevCache.releaseUrl } : {},
+          ok: true,
+          checkedAt: Date.now()
+        });
+        return readCache();
+      }
+      const latestVersion = `${parsed.major}.${parsed.minor}.${parsed.patch}`;
+      const record2 = {
+        ok: true,
+        tagName: json.tag_name.trim(),
+        latestVersion,
+        releaseUrl: sanitizeReleaseUrl(json.html_url, json.tag_name),
+        checkedAt: Date.now()
+      };
+      writeCache(record2);
+      return record2;
+    } catch {
+      writeCache({
+        ...prevCache && typeof prevCache.latestVersion === "string" ? { latestVersion: prevCache.latestVersion, tagName: prevCache.tagName, releaseUrl: prevCache.releaseUrl } : {},
+        ok: false,
+        checkedAt: Date.now()
+      });
+      return readCache();
+    } finally {
+      clearTimeout(timer);
+      _refreshInFlight = null;
+    }
+  })();
+  return _refreshInFlight;
+}
+function getUpdateStatusSync() {
+  const currentVersion = getCurrentPluginVersion();
+  if (isUpdateCheckDisabled()) {
+    return formatStatus(null, currentVersion, { disabled: true, refreshing: false });
+  }
+  const cache = readCache();
+  let refreshing = false;
+  if (!isCacheFresh(cache)) {
+    refreshing = true;
+    void triggerBackgroundRefresh();
+  }
+  return formatStatus(cache, currentVersion, { disabled: false, refreshing });
+}
+async function checkForUpdates({ force = true } = {}) {
+  const currentVersion = getCurrentPluginVersion();
+  if (isUpdateCheckDisabled()) {
+    return formatStatus(null, currentVersion, { disabled: true, refreshing: false });
+  }
+  const existing = readCache();
+  if (!force && isCacheFresh(existing)) {
+    return formatStatus(existing, currentVersion, { disabled: false, refreshing: false });
+  }
+  const updated = await triggerBackgroundRefresh();
+  return formatStatus(updated || existing, currentVersion, { disabled: false, refreshing: false });
+}
+
 // cua-runtime.mjs
 var _clipboardLockTail = Promise.resolve();
 async function withClipboardLock(fn) {
@@ -27568,10 +27812,10 @@ function uniqueShotId() {
   return `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
 }
 var HELPER_NAME = IS_WINDOWS ? "WinCuaHelper" : "MacCuaHelper";
-var HELPER_BIN = path6.join(BIN_DIR, IS_WINDOWS ? "WinCuaHelper.exe" : "MacCuaHelper");
-var PERMISSIONS_PATH = path6.join(STATE_DIR, "permissions.json");
-var HISTORY_PATH = path6.join(STATE_DIR, "history.jsonl");
-var SCREENSHOTS_DIR = path6.join(STATE_DIR, "screenshots");
+var HELPER_BIN = path7.join(BIN_DIR, IS_WINDOWS ? "WinCuaHelper.exe" : "MacCuaHelper");
+var PERMISSIONS_PATH = path7.join(STATE_DIR, "permissions.json");
+var HISTORY_PATH = path7.join(STATE_DIR, "history.jsonl");
+var SCREENSHOTS_DIR = path7.join(STATE_DIR, "screenshots");
 var PRIMARY_MODIFIER = IS_WINDOWS ? "ctrl" : "cmd";
 var DEFAULT_DENIED_APPS = [
   "1Password",
@@ -27589,39 +27833,39 @@ var DEFAULT_DENIED_APPS = [
 ];
 function loadPermissionsFile() {
   ensureStateDir();
-  if (!fs6.existsSync(PERMISSIONS_PATH)) {
+  if (!fs7.existsSync(PERMISSIONS_PATH)) {
     const initial = {
       mode: "allowlist-except-denied",
       deniedApps: DEFAULT_DENIED_APPS,
       allowedApps: []
     };
-    fs6.writeFileSync(PERMISSIONS_PATH, JSON.stringify(initial, null, 2), { mode: 384 });
+    fs7.writeFileSync(PERMISSIONS_PATH, JSON.stringify(initial, null, 2), { mode: 384 });
     return initial;
   }
   try {
-    return JSON.parse(fs6.readFileSync(PERMISSIONS_PATH, "utf8"));
+    return JSON.parse(fs7.readFileSync(PERMISSIONS_PATH, "utf8"));
   } catch {
     return { mode: "allowlist-except-denied", deniedApps: DEFAULT_DENIED_APPS, allowedApps: [] };
   }
 }
 function savePermissionsFile(data2) {
   ensureStateDir();
-  fs6.writeFileSync(PERMISSIONS_PATH, JSON.stringify(data2, null, 2), { mode: 384 });
+  fs7.writeFileSync(PERMISSIONS_PATH, JSON.stringify(data2, null, 2), { mode: 384 });
 }
 function appendHistory(entry) {
   try {
     ensureStateDir();
     const record2 = { ts: (/* @__PURE__ */ new Date()).toISOString(), ...entry };
-    fs6.appendFileSync(HISTORY_PATH, JSON.stringify(record2) + "\n", { mode: 384 });
+    fs7.appendFileSync(HISTORY_PATH, JSON.stringify(record2) + "\n", { mode: 384 });
   } catch {
   }
 }
 function pruneOldScreenshots(maxFiles = 50) {
   try {
-    if (!fs6.existsSync(SCREENSHOTS_DIR)) return;
-    const files = fs6.readdirSync(SCREENSHOTS_DIR).filter((f) => /\.(png|jpe?g)$/i.test(f)).map((f) => ({ name: f, mtime: fs6.statSync(path6.join(SCREENSHOTS_DIR, f)).mtimeMs })).sort((a, b) => b.mtime - a.mtime);
+    if (!fs7.existsSync(SCREENSHOTS_DIR)) return;
+    const files = fs7.readdirSync(SCREENSHOTS_DIR).filter((f) => /\.(png|jpe?g)$/i.test(f)).map((f) => ({ name: f, mtime: fs7.statSync(path7.join(SCREENSHOTS_DIR, f)).mtimeMs })).sort((a, b) => b.mtime - a.mtime);
     for (const stale of files.slice(maxFiles)) {
-      fs6.unlinkSync(path6.join(SCREENSHOTS_DIR, stale.name));
+      fs7.unlinkSync(path7.join(SCREENSHOTS_DIR, stale.name));
     }
   } catch {
   }
@@ -28730,7 +28974,7 @@ var AppHandle = class {
         elapsedMs: Date.now() - t0
       };
     }
-    const macOpenFullPath = !IS_WINDOWS && actionStr === "open" && filename && (folder || path6.isAbsolute(filename)) ? folder ? path6.posix.join(folder, filename) : filename : "";
+    const macOpenFullPath = !IS_WINDOWS && actionStr === "open" && filename && (folder || path7.isAbsolute(filename)) ? folder ? path7.posix.join(folder, filename) : filename : "";
     const navTargetPath = macOpenFullPath || folder;
     if (navTargetPath) {
       if (IS_WINDOWS) {
@@ -28744,7 +28988,7 @@ var AppHandle = class {
             elapsedMs: Date.now() - t0
           };
         }
-        const combined = filename ? path6.win32.join(folder, filename) : folder.endsWith("\\") ? folder : `${folder}\\`;
+        const combined = filename ? path7.win32.join(folder, filename) : folder.endsWith("\\") ? folder : `${folder}\\`;
         const dlgPid = dialog.pid || this.pid;
         await callHelper("ax-action", { pid: dlgPid, path: tf.path, action: "setValue", value: combined }).catch(() => {
         });
@@ -29108,12 +29352,12 @@ var AppHandle = class {
     this._assertAllowed();
     this._runtime._checkCancel();
     ensureStateDir();
-    fs6.mkdirSync(SCREENSHOTS_DIR, { recursive: true });
+    fs7.mkdirSync(SCREENSHOTS_DIR, { recursive: true });
     pruneOldScreenshots(50);
     const format = String(opts.format || "png").trim().toLowerCase();
     const isJpeg = format === "jpeg" || format === "jpg";
     const ext = isJpeg ? "jpg" : "png";
-    const outPath = opts.savePath || path6.join(SCREENSHOTS_DIR, `app-${this.pid}-${uniqueShotId()}.${ext}`);
+    const outPath = opts.savePath || path7.join(SCREENSHOTS_DIR, `app-${this.pid}-${uniqueShotId()}.${ext}`);
     let annotations = [];
     if (opts.annotate) {
       const mode = opts.annotate === "all" ? "all" : "actionable";
@@ -29429,6 +29673,13 @@ var CuaRuntime = class {
   getMode() {
     return { ...this._mode };
   }
+  getUpdateStatus() {
+    return getUpdateStatusSync();
+  }
+  async checkForUpdates(opts = {}) {
+    this._checkCancel();
+    return checkForUpdates({ force: opts.force !== false });
+  }
   setMode(patch = {}) {
     if (patch && typeof patch === "object") {
       if (patch.allowForeground !== void 0) {
@@ -29720,6 +29971,13 @@ var CuaRuntime = class {
         `Visual Grounding (Jev \xB7 Optional): enabled (model=${jevStatus.model}, source=${jevStatus.source}, minConfidence=${jevStatus.minConfidence}) \u2014 use app.locateVisual / app.clickVisual / app.waitForVisual for fast non-AX UI targeting.`
       );
     }
+    const updateStatus = getUpdateStatusSync();
+    if (updateStatus.updateAvailable) {
+      lines.push(
+        "",
+        `Update Available: computer-use-repl v${updateStatus.latestVersion} is available (installed: v${updateStatus.currentVersion}) \u2014 upgrade with: ${updateStatus.upgradeCommand} (${updateStatus.releaseUrl})`
+      );
+    }
     lines.push("", `Mode: ${JSON.stringify(this._mode)}`);
     if (!opts.quiet) this._writeInternal(lines.join("\n"));
     return {
@@ -29727,6 +29985,7 @@ var CuaRuntime = class {
       mode: this.getMode(),
       extensionBridge: extStatus,
       jev: jevStatus,
+      update: updateStatus,
       activePorts,
       browserTabs
     };
@@ -29830,12 +30089,12 @@ var CuaRuntime = class {
   async screenshot(opts = {}) {
     this._checkCancel();
     ensureStateDir();
-    fs6.mkdirSync(SCREENSHOTS_DIR, { recursive: true });
+    fs7.mkdirSync(SCREENSHOTS_DIR, { recursive: true });
     pruneOldScreenshots(50);
     const format = String(opts.format || "png").trim().toLowerCase();
     const isJpeg = format === "jpeg" || format === "jpg";
     const ext = isJpeg ? "jpg" : "png";
-    const outPath = opts.savePath || path6.join(SCREENSHOTS_DIR, `display-${uniqueShotId()}.${ext}`);
+    const outPath = opts.savePath || path7.join(SCREENSHOTS_DIR, `display-${uniqueShotId()}.${ext}`);
     const res = await callHelper("screenshot", {
       mode: "display",
       displayIndex: opts.displayIndex ?? 0,
@@ -29948,8 +30207,8 @@ Control has been returned to the user and the CUA overlay is hidden. Ask the use
     return { ok: true, takeoverPending: true, reason };
   }
   getHistory(limit = 30) {
-    if (!fs6.existsSync(HISTORY_PATH)) return [];
-    const lines = fs6.readFileSync(HISTORY_PATH, "utf8").trim().split(/\r?\n/).filter(Boolean);
+    if (!fs7.existsSync(HISTORY_PATH)) return [];
+    const lines = fs7.readFileSync(HISTORY_PATH, "utf8").trim().split(/\r?\n/).filter(Boolean);
     return lines.slice(-limit).map((l) => {
       try {
         return JSON.parse(l);
@@ -30078,8 +30337,8 @@ var PersistentReplSession = class {
         let base642 = null;
         let mimeType = "image/png";
         if (typeof img === "string") {
-          if (fs7.existsSync(img)) {
-            base642 = fs7.readFileSync(img).toString("base64");
+          if (fs8.existsSync(img)) {
+            base642 = fs8.readFileSync(img).toString("base64");
             if (img.endsWith(".jpg") || img.endsWith(".jpeg")) mimeType = "image/jpeg";
             else if (img.endsWith(".webp")) mimeType = "image/webp";
           } else {
@@ -30089,8 +30348,8 @@ var PersistentReplSession = class {
           base642 = img.toString("base64");
         } else if (img && typeof img === "object") {
           if (img.base64) base642 = img.base64;
-          else if (img.outputPath && fs7.existsSync(img.outputPath)) {
-            base642 = fs7.readFileSync(img.outputPath).toString("base64");
+          else if (img.outputPath && fs8.existsSync(img.outputPath)) {
+            base642 = fs8.readFileSync(img.outputPath).toString("base64");
           }
           if (img.mimeType) mimeType = img.mimeType;
         }
